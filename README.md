@@ -1,0 +1,99 @@
+# PrismLauncher
+
+![Early Access / Public Beta](https://img.shields.io/badge/Early%20Access-Public%20Beta-6554C0)
+![macOS 14+ · Apple Silicon](https://img.shields.io/badge/macOS-14%2B%20%7C%20Apple%20Silicon-32343A)
+![MIT licensed](https://img.shields.io/badge/License-MIT-288358)
+
+PrismLauncher is a free, open-source macOS app launcher. Open it from the Dock,
+menu bar, or a global shortcut. Browse a grid of your apps, organize them into
+folders, and search using either an app's original or custom name.
+
+## Install
+
+1. Download `PrismLauncher.zip` or `PrismLauncher.dmg` from this repository's
+   **Releases** page.
+2. Open the archive and drag **PrismLauncher.app** into **Applications**. To
+   upgrade, quit PrismLauncher before replacing its application bundle.
+3. Open it from Applications. To keep it pinned, right-click its Dock icon
+   and choose **Options → Keep in Dock**.
+
+Requires an **Apple Silicon Mac** and **macOS 14 Sonoma or later**. The beta
+build uses an ad-hoc signature. Developer ID signing and notarization are
+separate release steps. Verify the published checksum before opening:
+`shasum -a 256 -c SHA256SUMS.txt` from the download directory.
+
+The first public beta is tagged **v0.1.0-beta**. Finder shows
+**4.5.0 (build 6)** so the macOS bundle version stays ahead of earlier
+development builds.
+
+## Features
+
+- Open over the menu bar and other app windows on the active display. The
+  launcher follows Spaces and leaves the system Dock's reserved edge available.
+- Switch between a paged grid and a continuous scroll layout. Drag to reorder,
+  hold an app over another to create a folder, or drag to an edge to turn a page.
+- Search app names and bundle identifiers, including visible members of folders.
+- Customize icon size, label size, grid spacing, transition speed, and
+  live glass blur and tint. Interface settings include a live preview.
+- Command-click or Shift-click to select multiple apps. Move, hide, or reveal
+  your selection in Finder. Review eligible apps before moving them to Trash.
+
+### Shortcuts and gestures
+
+| Input | Action |
+| --- | --- |
+| Dock icon or menu-bar icon | Toggle the launcher |
+| Option–Space | Toggle with the default global shortcut |
+| Type or Command–F | Search |
+| Left / Right | Turn a page when no tile is focused |
+| Command–Left / Command–Right | Turn a page while navigating tiles |
+| Arrow keys and Return | Move tile focus and open the focused item |
+| Escape or click empty space | Clear the current folder, selection, or search, then dismiss |
+| Horizontal trackpad or Magic Mouse swipe | Move through pages with live tracking |
+| Vertical or horizontal mouse wheel | Turn a page in Paged mode |
+| Command–Comma | Open Settings |
+
+The menu-bar icon is optional under **Settings → General**. The app also supports
+a configurable hot corner and optional F4. Local spread gestures can close
+the launcher. The optional modified global pinch listens for public AppKit
+gesture events delivered by macOS. Apple reserves the system Launchpad gesture.
+
+## Screenshots
+
+![PrismLauncher showing the paged grid of built-in macOS apps](docs/screenshots/Launcher.png)
+
+[See the folder, search, and settings screenshots](docs/screenshots/README.md).
+
+## Demo
+
+Open PrismLauncher from its Dock icon. Type an app name and press **Return**.
+Open it again, swipe to the next page, then hold one app over another until
+the folder preview appears. Release to create the folder. Open **Settings →
+Interface** to try a spacing preset or a different glass tint.
+
+## Build and test
+
+Open `PrismLauncher.xcodeproj` in **Xcode 16 or later**. Run the **PrismLauncher**
+scheme on a Mac. Xcode 26 or later enables Liquid Glass for search on macOS 26.
+Earlier releases use a translucent search capsule.
+
+```sh
+swift test
+Scripts/build-release.sh
+```
+
+Release artifacts are written to `dist/`. The tagged GitHub Actions build
+packages the Apple Silicon app. The runtime update check uses the repository
+configured at build time or in **Settings → Advanced**. Beta builds include
+public prereleases in that check. Updates are installed manually.
+
+## Privacy and contributions
+
+PrismLauncher scans standard application directories and any extra folders you
+select. It stores layouts and preferences locally in Application Support.
+It has no account, telemetry, or cloud sync. **Check for Update** contacts
+GitHub when invoked. Removing an app requires an explicit confirmation and
+uses the system Trash.
+
+See [Contributing](CONTRIBUTING.md), the [Changelog](CHANGELOG.md), and the
+[MIT License](LICENSE).
