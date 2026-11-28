@@ -27,7 +27,11 @@ ditto "$build/Build/Products/Release/PrismLauncher.app" "$app"
 codesign --verify --deep --strict "$app"
 ditto -c -k --keepParent "$app" "$stage/PrismLauncher.zip"
 unzip -tq "$stage/PrismLauncher.zip"
-lipo -verify_arch arm64 "$app/Contents/MacOS/PrismLauncher"
+architecture="$(lipo -archs "$app/Contents/MacOS/PrismLauncher")"
+if [[ "$architecture" != arm64 ]]; then
+  printf 'Expected an arm64 executable, found %s\n' "$architecture" >&2
+  exit 1
+fi
 
 dmgs=()
 if [[ "${PRISM_SKIP_DMG:-0}" != 1 ]]; then

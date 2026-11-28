@@ -19,8 +19,8 @@ folders, and search using either an app's original or custom name.
 
 Requires an **Apple Silicon Mac** and **macOS 14 Sonoma or later**. The beta
 build uses an ad-hoc signature. Developer ID signing and notarization are
-separate release steps. Verify the published checksum before opening:
-`shasum -a 256 -c SHA256SUMS.txt` from the download directory.
+separate release steps. Run `shasum -a 256 PrismLauncher.zip` (or the downloaded DMG name) and
+compare the result with the matching line in `SHA256SUMS.txt`.
 
 The first public beta is tagged **v0.1.0-beta**. Finder shows
 **4.5.0 (build 6)** so the macOS bundle version stays ahead of earlier

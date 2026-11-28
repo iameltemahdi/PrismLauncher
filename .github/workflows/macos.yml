@@ -15,6 +15,15 @@ jobs:
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Verify the release branch matches its tag
+        if: startsWith(github.ref, 'refs/heads/release/v')
+        env:
+          BRANCH: ${{ github.ref_name }}
+        run: |
+          tag="${BRANCH#release/}"
+          git diff --exit-code "refs/tags/$tag" HEAD -- Config Sources Resources PrismLauncher.xcodeproj Package.swift
       - name: Show toolchain
         run: xcodebuild -version && swift --version
       - name: Run model and filesystem tests
@@ -23,18 +32,23 @@ jobs:
         env:
           PRISM_RELEASE_REPOSITORY: ${{ github.repository }}
         run: Scripts/build-release.sh
+      - name: Archive source
+        run: |
+          git archive --format=zip --prefix=PrismLauncher-source/ -o dist/PrismLauncher-source.zip HEAD
+          (cd dist && shasum -a 256 PrismLauncher-source.zip >> SHA256SUMS.txt)
       - name: Upload release files
-        if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+        if: startsWith(github.ref, 'refs/tags/v') || startsWith(github.ref, 'refs/heads/release/v') || github.event_name == 'workflow_dispatch'
         uses: actions/upload-artifact@v4
         with:
           name: PrismLauncher-macOS-arm64
           path: |
             dist/PrismLauncher.zip
             dist/PrismLauncher.dmg
+            dist/PrismLauncher-source.zip
             dist/SHA256SUMS.txt
 
   release:
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: startsWith(github.ref, 'refs/tags/v') || startsWith(github.ref, 'refs/heads/release/v')
     needs: build
     runs-on: ubuntu-latest
     permissions:
@@ -48,8 +62,9 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
-          VERSION: ${{ github.ref_name }}
+          REF_NAME: ${{ github.ref_name }}
         run: |
+          VERSION="${REF_NAME#release/}"
           args=(--verify-tag --generate-notes)
           if [[ "$VERSION" == *-* ]]; then args+=(--prerelease); fi
           gh release create "$VERSION" "${args[@]}" dist/*

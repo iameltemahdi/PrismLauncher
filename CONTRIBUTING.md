@@ -14,5 +14,9 @@ Run `swift test` before submitting a change.
   with personal window content and app inventories redacted.
 - Keep pull requests focused and describe how you verified the change.
 
+For packaging fixes after a tag is pushed, use a `release/<tag>` branch.
+The release workflow checks that the application source matches the existing
+tag before publishing its assets.
+
 The project is released under the [MIT License](LICENSE). Report security issues
 using the instructions in [SECURITY.md](SECURITY.md).
