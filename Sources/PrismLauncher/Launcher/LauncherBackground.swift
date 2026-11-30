@@ -5,7 +5,6 @@ import SwiftUI
 struct LauncherBackground: View {
     let preferences: Preferences
     let wallpaper: URL?
-    var isPreview = false
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorScheme) private var scheme
     @State private var artwork: NSImage?
@@ -15,7 +14,7 @@ struct LauncherBackground: View {
     }
 
     private var imageURL: URL? {
-        guard !isPreview, !reduceTransparency, wallpaper?.isFileURL == true else { return nil }
+        guard !reduceTransparency, wallpaper?.isFileURL == true else { return nil }
         return wallpaper
     }
 
@@ -34,11 +33,11 @@ struct LauncherBackground: View {
     var body: some View {
         GeometryReader { proxy in
             ZStack {
-                if liveGlass, !reduceTransparency, !isPreview {
+                if liveGlass, !reduceTransparency {
                     LauncherGlass(amount: preferences.glass, light: light)
                 }
                 wallpaperLayer(size: proxy.size)
-                    .opacity(liveGlass && !reduceTransparency && !isPreview ? 0.64 * (1 - preferences.glass) : 1)
+                    .opacity(liveGlass && !reduceTransparency ? 0.64 * (1 - preferences.glass) : 1)
                 Color.black.opacity(light ? 0.24 : 0.32)
                 tint.opacity(preferences.tintIntensity * 0.58)
 
@@ -65,11 +64,6 @@ struct LauncherBackground: View {
                 .frame(width: size.width, height: size.height)
         } else {
             PrismBackdrop(light: light)
-                .overlay {
-                    if isPreview && liveGlass && !reduceTransparency {
-                        Rectangle().fill(.regularMaterial).opacity(preferences.glass * 0.65)
-                    }
-                }
         }
     }
 

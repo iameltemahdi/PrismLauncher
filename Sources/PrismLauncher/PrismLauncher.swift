@@ -23,6 +23,11 @@ struct PrismLauncher {
 final class LauncherWindow: NSWindow {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { true }
+
+    override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect {
+        // AppKit's standard constraint uses the usable area and can leave the Dock uncovered.
+        frameRect
+    }
 }
 
 @MainActor
@@ -66,7 +71,11 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
     private let presentationLog = OSSignposter(subsystem: "com.elmahditebba.PrismLauncher", category: "Presentation")
     private let shortcuts = GlobalShortcuts()
     private let gestures = ActivationGestures()
+    // Stay above the Dock and menu bar while leaving native pop-up menus on top.
+    private let overlayLevel = NSWindow.Level(rawValue: NSWindow.Level.popUpMenu.rawValue - 1)
     private var pageScroll = PageScrollTracker()
+    private var pointerDrag = PagePointerDrag()
+    private var pointerRegion: UUID?
     private var pageScrollIdle: Task<Void, Never>?
     private var pagingWidth: CGFloat?
     private var pinchTravel: CGFloat = 0
@@ -79,8 +88,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
     #endif
 
     var launcherWidth: CGFloat { launcher.frame.width }
-    var version: String { Bundle.main.object(forInfoDictionaryKey: "PrismReleaseVersion") as? String ?? "0.1.0-beta" }
-    var build: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "6" }
+    var version: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "2.2.7" }
+    var build: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "8" }
     var repository: String {
         if !model.preferences.releaseRepository.isEmpty { return model.preferences.releaseRepository }
         return Bundle.main.object(forInfoDictionaryKey: "PrismReleaseRepository") as? String ?? ""
@@ -116,7 +125,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
     func applicationDidFinishLaunching(_ notification: Notification) {
         launcher.delegate = self
         launcher.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient, .ignoresCycle]
-        launcher.level = NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 1)
+        launcher.level = overlayLevel
         launcher.animationBehavior = .none
         launcher.isMovable = false
         launcher.ignoresMouseEvents = true
@@ -164,7 +173,14 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
             present()
         }
         #if DEBUG
-        if let validationDirectory { runValidation(in: validationDirectory) }
+        if let validationDirectory {
+            if Bundle.main.object(forInfoDictionaryKey: "PrismInteractiveValidation") as? Bool == true {
+                capturingPreviews = true
+                present()
+            } else {
+                runValidation(in: validationDirectory)
+            }
+        }
         #endif
     }
 
@@ -278,6 +294,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
         presentationRevision += 1
         closingLauncher = false
         updateFrame(on: screen)
+        launcher.level = overlayLevel
         launcher.ignoresMouseEvents = false
         launcher.orderFrontRegardless()
         if !NSApp.isActive {
@@ -301,6 +318,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
     func dismiss(restore: Bool = true, animated: Bool = true) {
         guard launcher.isVisible else { return }
         stopAwaitingActivation()
+        pointerDrag = PagePointerDrag()
+        pointerRegion = nil
         cancelPageScroll()
         closingLauncher = true
         launcher.ignoresMouseEvents = true
@@ -335,15 +354,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
         LauncherMotion(preferences: model.preferences, reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
     }
 
-    private func overlayFrame(on screen: NSScreen) -> NSRect {
-        // Extend across the menu bar and retain the area reserved for the system Dock.
-        let visible = screen.visibleFrame
-        return NSRect(x: visible.minX, y: visible.minY, width: visible.width,
-                      height: screen.frame.maxY - visible.minY)
-    }
-
     private func updateFrame(on screen: NSScreen) {
-        let frame = overlayFrame(on: screen)
+        let frame = screen.frame
         if frame != launcher.frame { launcher.setFrame(frame, display: false) }
         let topInset = screen.safeAreaInsets.top
         if surface.topInset != topInset { surface.topInset = topInset }
@@ -443,7 +455,13 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
 
     func dockDragChanged(_ dragging: Bool, performedDrop: Bool) {
         draggingToDock = dragging
-        if !dragging, (performedDrop || !NSApp.isActive) { yieldLauncher() }
+        if dragging {
+            launcher.level = .normal
+        } else if performedDrop || !NSApp.isActive {
+            yieldLauncher()
+        } else {
+            launcher.level = overlayLevel
+        }
     }
 
     func reorganizeLayout() {
@@ -610,8 +628,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
         switch event.type {
         case .keyDown: return handleKey(event)
         case .scrollWheel:
+            if pointerDrag.isPaging { return nil }
             if let pagingWidth, routePageScroll(event, width: pagingWidth) { return nil }
         case .swipe:
+            if pointerDrag.isPaging { return nil }
             if pagingWidth != nil, abs(event.deltaX) > abs(event.deltaY) {
                 sendPageScroll(pageScroll.discreteSwipe(event.deltaX, time: event.timestamp))
                 return nil
@@ -630,8 +650,41 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
     func configurePaging(width: CGFloat?) {
         guard pagingWidth != width else { return }
         pagingWidth = width
+        pointerDrag = PagePointerDrag()
+        pointerRegion = nil
         cancelPageScroll()
         navigation.send(.pageDrag(0))
+    }
+
+    func trackEmptySpace(_ translation: CGSize, region: UUID) {
+        guard pagingWidth != nil, launcher.isKeyWindow, surface.isPresented else { return }
+        if pointerRegion == nil { pointerRegion = region }
+        guard pointerRegion == region else { return }
+        let wasPaging = pointerDrag.isPaging
+        if let points = pointerDrag.travel(x: translation.width, y: translation.height) {
+            if !wasPaging { cancelPageScroll() }
+            navigation.send(.pageDrag(points))
+        }
+    }
+
+    func finishEmptySpace(_ translation: CGSize, predicted: CGSize, region: UUID) -> Bool {
+        guard let pagingWidth, surface.isPresented, pointerRegion == nil || pointerRegion == region else { return false }
+        pointerRegion = nil
+        switch pointerDrag.finish(x: translation.width, y: translation.height,
+                                  predictedX: predicted.width, viewportWidth: pagingWidth) {
+        case .click: return true
+        case .ignore: return false
+        case .snap(let direction):
+            navigation.send(.pageSnap(direction))
+            return false
+        }
+    }
+
+    func cancelEmptySpace(region: UUID) {
+        guard pointerRegion == region else { return }
+        pointerRegion = nil
+        if pointerDrag.isPaging { navigation.send(.pageSnap(0)) }
+        pointerDrag = PagePointerDrag()
     }
 
     func turnPageAtDragEdge(_ direction: Int) {
@@ -659,7 +712,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
                                              precise: event.hasPreciseScrollingDeltas,
                                              momentum: !event.momentumPhase.isEmpty)
         let action = pageScroll.update(input, viewportWidth: width)
-        if case .track(_, settleWhenIdle: true) = action {
+        if action.settleWhenIdle {
             pageScrollIdle?.cancel()
             let time = input.time + 0.094
             pageScrollIdle = Task { @MainActor [weak self] in
@@ -679,7 +732,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
         switch action {
         case .track(let points, _): navigation.send(.pageDrag(points))
         case .snap(let delta): navigation.send(.pageSnap(delta))
-        case .passThrough, .consume: break
+        case .passThrough, .consume, .settle: break
         }
     }
 
@@ -769,6 +822,12 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
         let style = model.preferences.iconStyle
         brandImage = NSImage(named: style.asset) ?? NSImage(systemSymbolName: "triangle", accessibilityDescription: nil) ?? NSImage()
         NSApp.applicationIconImage = brandImage
+        let tile = NSApp.dockTile
+        let iconView = tile.contentView as? NSImageView ?? NSImageView(frame: NSRect(origin: .zero, size: tile.size))
+        iconView.imageScaling = .scaleProportionallyUpOrDown
+        iconView.image = brandImage
+        if tile.contentView !== iconView { tile.contentView = iconView }
+        tile.display()
         switch model.preferences.appearance {
         case .system: NSApp.appearance = nil
         case .light: NSApp.appearance = NSAppearance(named: .aqua)
@@ -792,9 +851,22 @@ private extension AppController {
                     try await Task.sleep(for: .milliseconds(100))
                 }
                 check("launcher starts closed", !launcher.isVisible)
+                let previousIcon = model.preferences.iconStyle
+                var artwork = Set<Data>()
+                for choice in IconStyle.allCases {
+                    model.preference(\.iconStyle, choice)
+                    let image = NSImage(named: choice.asset)
+                    let dockImage = (NSApp.dockTile.contentView as? NSImageView)?.image
+                    let applied = brandImage === dockImage && brandImage.tiffRepresentation == image?.tiffRepresentation
+                    check("Dock and app icon apply \(choice.title)", image?.isValid == true && applied)
+                    if let data = image?.tiffRepresentation { artwork.insert(data) }
+                }
+                check("four distinct icon assets", artwork.count == 4)
+                model.preference(\.iconStyle, previousIcon)
                 check("running as a regular Dock application", NSApp.activationPolicy() == .regular)
                 _ = applicationShouldHandleReopen(NSApp, hasVisibleWindows: false)
                 check("Dock reopen presents launcher", launcher.isVisible)
+                check("Dock reopen covers its entire display", launcher.frame == launcher.screen?.frame)
                 _ = applicationShouldHandleReopen(NSApp, hasVisibleWindows: true)
                 check("second Dock reopen dismisses launcher", !surface.isPresented)
                 dismiss(restore: false, animated: false)
@@ -806,8 +878,9 @@ private extension AppController {
                 check("menu-bar button has a direct action", statusItem?.button?.action != nil && statusItem?.menu == nil)
                 statusItem?.button?.performClick(nil)
                 check("native launcher window", launcher.isVisible && launcher.contentView != nil)
-                check("launcher sits above the menu bar", launcher.level > .statusBar)
-                check("launcher reaches the top edge of its display", launcher.screen?.frame.maxY == launcher.frame.maxY)
+                check("launcher sits above the menu bar and Dock", launcher.level > .statusBar
+                      && launcher.level.rawValue > Int(CGWindowLevelForKey(.dockWindow)))
+                check("launcher covers its entire display including the Dock", launcher.screen?.frame == launcher.frame)
                 check("launcher joins Spaces", launcher.collectionBehavior.contains(.canJoinAllSpaces))
                 try await Task.sleep(for: .milliseconds(400))
                 check("launcher remains visible and accepts keyboard input", launcher.isVisible && launcher.isKeyWindow)
@@ -820,6 +893,7 @@ private extension AppController {
                     withAnimation(nil) { surface.isPresented = true }
                     try await Task.sleep(for: .milliseconds(180))
                 }
+                for test in validateWheelEvents() { check(test.name, test.passed) }
                 let count = model.applications.count
                 check("discovered installed applications", count > 0)
                 if let app = model.applications.first {
@@ -882,6 +956,32 @@ private extension AppController {
             }
             NSApp.terminate(nil)
         }
+    }
+
+    func validateWheelEvents() -> [(name: String, passed: Bool)] {
+        guard let pagingWidth else { return [("wheel event routing available", false)] }
+        var steps = [Int]()
+        let listener = navigation.sink { key in
+            if case .pageSnap(let direction) = key { steps.append(direction) }
+        }
+        defer { listener.cancel() }
+
+        // Convert native wheel packets to AppKit events without posting desktop input.
+        func route(horizontal: Int32, vertical: Int32, at timestamp: UInt64) -> Bool {
+            guard let packet = CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 2,
+                                       wheel1: vertical, wheel2: horizontal, wheel3: 0) else { return false }
+            packet.timestamp = timestamp
+            guard let event = NSEvent(cgEvent: packet) else { return false }
+            return routePageScroll(event, width: pagingWidth)
+        }
+
+        let time = UInt64(ProcessInfo.processInfo.systemUptime * 1_000_000_000)
+        let horizontal = route(horizontal: -3, vertical: 0, at: time) && steps == [1]
+        let duplicate = route(horizontal: -1, vertical: 0, at: time + 20_000_000) && steps == [1]
+        let vertical = route(horizontal: 0, vertical: 3, at: time + 240_000_000) && steps == [1, -1]
+        return [("horizontal AppKit wheel moves exactly one page", horizontal),
+                ("wheel debounce suppresses the duplicate packet", duplicate),
+                ("vertical AppKit wheel moves exactly one page", vertical)]
     }
 
     func saveWindowPreview(_ window: NSWindow, to url: URL) async {

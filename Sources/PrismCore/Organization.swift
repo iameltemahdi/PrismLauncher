@@ -79,6 +79,14 @@ struct Organization: Codable, Equatable, Sendable {
         }
     }
 
+    mutating func adoptDisplayedOrder(_ displayed: [Slot]) {
+        let visible = Set(displayed)
+        var sorted = displayed.makeIterator()
+        compact()
+        // The sorting view omits empty cells and keeps hidden or unavailable apps out of its order.
+        order = order.map { visible.contains($0) ? (sorted.next() ?? $0) : $0 }
+    }
+
     mutating func rename(_ id: String, to name: String?) {
         let name = name?.trimmingCharacters(in: .whitespacesAndNewlines)
         guard name != "" else { return }

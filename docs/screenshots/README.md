@@ -1,6 +1,6 @@
 # PrismLauncher screenshots
 
-The captures use the Public Beta with built-in macOS applications and
+The captures use PrismLauncher with built-in macOS applications and
 PrismLauncher's bundled backdrop.
 
 ## Launcher
@@ -17,7 +17,7 @@ PrismLauncher's bundled backdrop.
 
 ## Settings
 
-![Interface settings with a live preview and layout controls](Settings.png)
+![Interface settings showing layout controls](Settings.png)
 
 To refresh the captures from an interactive macOS session, run
 `Scripts/validate-ui.sh`. The script builds a Debug app and prints the capture

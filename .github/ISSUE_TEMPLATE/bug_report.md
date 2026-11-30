@@ -1,6 +1,6 @@
 ---
 name: Bug report
-about: Report a problem in the public beta
+about: Report an issue with PrismLauncher
 title: ""
 labels: ""
 ---

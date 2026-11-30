@@ -1,6 +1,6 @@
 # PrismLauncher
 
-![Early Access / Public Beta](https://img.shields.io/badge/Early%20Access-Public%20Beta-6554C0)
+![Release v2.2.7](https://img.shields.io/badge/Release-v2.2.7-6554C0)
 ![macOS 14+ · Apple Silicon](https://img.shields.io/badge/macOS-14%2B%20%7C%20Apple%20Silicon-32343A)
 ![MIT licensed](https://img.shields.io/badge/License-MIT-288358)
 
@@ -17,24 +17,24 @@ folders, and search using either an app's original or custom name.
 3. Open it from Applications. To keep it pinned, right-click its Dock icon
    and choose **Options → Keep in Dock**.
 
-Requires an **Apple Silicon Mac** and **macOS 14 Sonoma or later**. The beta
+Requires an **Apple Silicon Mac** and **macOS 14 Sonoma or later**. The release
 build uses an ad-hoc signature. Developer ID signing and notarization are
 separate release steps. Run `shasum -a 256 PrismLauncher.zip` (or the downloaded DMG name) and
 compare the result with the matching line in `SHA256SUMS.txt`.
 
-The first public beta is tagged **v0.1.0-beta**. Finder shows
-**4.5.0 (build 6)** so the macOS bundle version stays ahead of earlier
-development builds.
+The current stable version is **v2.2.7** (build 8).
 
 ## Features
 
-- Open over the menu bar and other app windows on the active display. The
-  launcher follows Spaces and leaves the system Dock's reserved edge available.
-- Switch between a paged grid and a continuous scroll layout. Drag to reorder,
-  hold an app over another to create a folder, or drag to an edge to turn a page.
+- Open edge-to-edge over app windows, the menu bar, and the system Dock
+  on the active display. The live glass background blurs the layers underneath.
+- Switch between a paged grid and a continuous scroll layout. Hold and drag
+  an icon to reposition it. Drop on an app's center to create a folder, or
+  hold at the screen edge to turn a page. Reordering a sorted grid switches
+  to Custom order from the layout you see.
 - Search app names and bundle identifiers, including visible members of folders.
 - Customize icon size, label size, grid spacing, transition speed, and
-  live glass blur and tint. Interface settings include a live preview.
+  live glass blur and tint. Choose one of four app icons under General.
 - Command-click or Shift-click to select multiple apps. Move, hide, or reveal
   your selection in Finder. Review eligible apps before moving them to Trash.
 
@@ -51,6 +51,7 @@ development builds.
 | Escape or click empty space | Clear the current folder, selection, or search, then dismiss |
 | Horizontal trackpad or Magic Mouse swipe | Move through pages with live tracking |
 | Vertical or horizontal mouse wheel | Turn a page in Paged mode |
+| Click and drag empty space horizontally | Pan the grid and release to snap to a page |
 | Command–Comma | Open Settings |
 
 The menu-bar icon is optional under **Settings → General**. The app also supports
@@ -67,8 +68,8 @@ gesture events delivered by macOS. Apple reserves the system Launchpad gesture.
 ## Demo
 
 Open PrismLauncher from its Dock icon. Type an app name and press **Return**.
-Open it again, swipe to the next page, then hold one app over another until
-the folder preview appears. Release to create the folder. Open **Settings →
+Open it again, swipe to the next page, then drag one app onto the center of
+another. The folder highlight appears as you hover. Release to group the apps. Open **Settings →
 Interface** to try a spacing preset or a different glass tint.
 
 ## Build and test
@@ -84,8 +85,8 @@ Scripts/build-release.sh
 
 Release artifacts are written to `dist/`. The tagged GitHub Actions build
 packages the Apple Silicon app. The runtime update check uses the repository
-configured at build time or in **Settings → Advanced**. Beta builds include
-public prereleases in that check. Updates are installed manually.
+configured at build time or in **Settings → Advanced** and looks for the latest
+stable release. Updates are installed manually.
 
 ## Privacy and contributions
 

@@ -156,9 +156,6 @@ struct InterfaceSettings: View {
 
     var body: some View {
         Form {
-            Section("Preview") {
-                InterfacePreview(preferences: model.preferences, model: model)
-            }
             Section("Layout") {
                 Picker("Sort By", selection: model.binding(\.sort)) {
                     ForEach(SortMode.allCases, id: \.self) { Text($0.title).tag($0) }
@@ -286,58 +283,6 @@ struct InterfaceSettings: View {
             $0.backdropTone = tone
             $0.glass = blur
             $0.tintIntensity = tint
-        }
-    }
-}
-
-private struct InterfacePreview: View {
-    let preferences: Preferences
-    let model: LauncherModel
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var shifted = false
-
-    var body: some View {
-        let iconSize = preferences.iconSize * 0.38
-        let shape = RoundedRectangle(cornerRadius: 15, style: .continuous)
-        let samples = Array(model.applications.prefix(3))
-        VStack(spacing: 7 + preferences.verticalSpacing * 0.25) {
-            Capsule().fill(.white.opacity(0.22)).frame(width: 68, height: 10)
-                .accessibilityHidden(true)
-            HStack(alignment: .top, spacing: 10 + preferences.horizontalSpacing * 0.65) {
-                ForEach(samples) { app in
-                    VStack(spacing: 4) {
-                        ApplicationIcon(model: model, app: app, size: iconSize).equatable()
-                            .frame(width: iconSize, height: iconSize)
-                        if preferences.showLabels {
-                            Text(model.name(app)).lineLimit(1)
-                                .font(.system(size: preferences.labelSize * 0.75, weight: .medium))
-                        }
-                    }
-                    .frame(width: 50)
-                }
-            }
-            .offset(x: shifted ? 8 : -8)
-            .frame(maxWidth: .infinity, minHeight: 53,
-                   alignment: preferences.gridAlignment == .start ? .leading : .center)
-            .padding(.horizontal, 16)
-        }
-        .accessibilityHidden(true)
-        .frame(maxWidth: .infinity, minHeight: 94)
-        .foregroundStyle(.white)
-        .background { LauncherBackground(preferences: preferences, wallpaper: nil, isPreview: true) }
-        .clipShape(shape)
-        .overlay(alignment: .bottomTrailing) {
-            Button {
-                let motion = LauncherMotion(preferences: preferences, reduceMotion: reduceMotion)
-                withAnimation(motion.animation(.page)) { shifted.toggle() }
-            } label: {
-                Image(systemName: "play.circle")
-                    .foregroundStyle(.white)
-                    .padding(7)
-            }
-            .buttonStyle(.plain)
-            .help(Text("Preview Motion"))
-            .accessibilityLabel(Text("Preview Motion"))
         }
     }
 }

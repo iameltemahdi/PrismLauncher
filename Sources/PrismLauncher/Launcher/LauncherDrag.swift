@@ -8,39 +8,26 @@ final class LauncherDrag {
 
     private(set) var source: Slot?
     private var monitor: Timer?
+    private var revision = UUID()
     private var onEnd: (() -> Void)?
     private var highlight: (UUID, () -> Void)?
 
     func begin(_ slot: Slot, atEdge: @escaping (Int) -> Void, pointer: @escaping () -> UnitPoint,
-               onEnd: @escaping () -> Void) -> NSItemProvider {
+               onEnd: @escaping () -> Void) {
         end()
         source = slot
+        revision = UUID()
         self.onEnd = onEnd
-        let provider = NSItemProvider()
-        provider.registerDataRepresentation(for: Self.type, visibility: .ownProcess) { completion in
-            completion(Data(), nil)
-            return nil
-        }
-
         var edge = 0
         var entered = ContinuousClock.now
-        var released: ContinuousClock.Instant?
         // AppKit processes the native drag in an event tracking run loop.
-        let timer = Timer(timeInterval: 0.035, repeats: true) { [weak self] _ in
+        let timer = Timer(timeInterval: 0.035, repeats: true) { [weak self] timer in
             MainActor.assumeIsolated {
-                guard let self else { return }
+                guard self?.source != nil else {
+                    timer.invalidate()
+                    return
+                }
                 let now = ContinuousClock.now
-                if NSEvent.pressedMouseButtons & 1 == 0 {
-                    // Give the destination time to commit after mouse-up.
-                    if let released, now - released >= .milliseconds(140) { self.end() }
-                    else if released == nil { released = now }
-                    return
-                }
-                if released != nil {
-                    self.end()
-                    return
-                }
-
                 let x = pointer().x
                 let nextEdge = x <= 0.035 ? -1 : x >= 0.965 ? 1 : 0
                 if nextEdge != edge {
@@ -54,7 +41,16 @@ final class LauncherDrag {
         }
         monitor = timer
         RunLoop.main.add(timer, forMode: .common)
-        return provider
+    }
+
+    func finishNativeDrag() {
+        let completed = revision
+        monitor?.invalidate()
+        Task { @MainActor [weak self] in
+            // SwiftUI can finish committing the drop after AppKit returns from the drag.
+            try? await Task.sleep(for: .milliseconds(120))
+            if let self, revision == completed { end() }
+        }
     }
 
     func showHighlight(_ id: UUID, clear: @escaping () -> Void) {

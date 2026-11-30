@@ -8,7 +8,6 @@
     <key>CFBundleIdentifier</key><string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
     <key>CFBundleIconFile</key><string>AppIcon</string>
     <key>CFBundleIconName</key><string>AppIcon</string>
-    <key>PrismReleaseVersion</key><string>$(PRISM_RELEASE_VERSION)</string>
     <key>PrismReleaseRepository</key><string>$(PRISM_RELEASE_REPOSITORY)</string>
     <key>UTExportedTypeDeclarations</key>
     <array>

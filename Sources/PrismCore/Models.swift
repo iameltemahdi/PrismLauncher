@@ -54,7 +54,12 @@ enum Backdrop: String, CaseIterable, Codable, Sendable { case wallpaper, glass }
 enum BackdropTone: String, CaseIterable, Codable, Sendable { case graphite, indigo, frost }
 enum Appearance: String, CaseIterable, Codable, Sendable { case system, light, dark }
 enum GridAlignment: String, CaseIterable, Codable, Sendable { case centered, start }
-enum IconStyle: String, CaseIterable, Codable, Sendable { case prism, cobalt, spectrum, rocket }
+enum IconStyle: String, CaseIterable, Codable, Sendable {
+    case prism
+    case searchGrid = "cobalt"
+    case colorGrid = "spectrum"
+    case classicRocket = "rocket"
+}
 enum Pinch: String, CaseIterable, Codable, Sendable { case off, insideLauncher, globalModified }
 
 struct Shortcut: Codable, Equatable, Sendable {

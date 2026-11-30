@@ -1,12 +1,26 @@
 # Changelog
 
-## v0.1.0-beta · Early Access
+## v2.2.7
+
+- Kept Prism Rocket and added the Search Grid, Color Grid, and Classic Rocket icons.
+- Moved Layout to the top of Interface settings.
+- Enabled drag reordering from sorted grids and immediate folder creation on a center drop.
+- Preserved saved icons, layouts, and folders across updates.
+
+## Previous development builds
+
+- Extended the launcher to the display edges so live glass covers the system
+  Dock. Page indicators sit near the bottom edge.
+- Added live click-drag paging on empty space and kept click-to-dismiss.
+- Added paging for smooth vertical mouse-wheel events in Paged mode.
+
+### Dock and appearance update
 
 - Added a native Dock icon and click-to-toggle behavior.
 - Raised the launcher above app windows and the menu bar on the selected display.
 - Added a menu-bar icon toggle, animation speed, blur and tint controls, visual
   and spacing presets, and a live Settings preview.
-- Added beta update discovery and GitHub contribution templates.
+- Added release update discovery and GitHub contribution templates.
 
 ## 4.4.0 · Development build
 

@@ -39,6 +39,17 @@ final class PageScrollTrackerTests: XCTestCase {
         XCTAssertEqual(tracker.update(.init(x: 2, y: 0, time: 1.2, phase: .none, precise: false), viewportWidth: 700), .snap(-1))
     }
 
+    func testSmoothVerticalWheelSettlesOnceAndRetainsHorizontalGestureRouting() {
+        var tracker = PageScrollTracker()
+        XCTAssertEqual(tracker.update(.init(x: 1, y: -9, time: 1, phase: .none, precise: true), viewportWidth: 700), .settle)
+        XCTAssertEqual(tracker.update(.init(x: 0, y: -16, time: 1.05, phase: .none, precise: true), viewportWidth: 700), .settle)
+        XCTAssertEqual(tracker.finish(time: 1.15, viewportWidth: 700), .snap(1))
+        XCTAssertEqual(tracker.update(.init(x: 0, y: -15, time: 1.16, phase: .none, precise: true, momentum: true),
+                                      viewportWidth: 700), .passThrough)
+        XCTAssertEqual(tracker.update(.init(x: 0, y: 4, time: 1.7, phase: .none, precise: true), viewportWidth: 700), .settle)
+        XCTAssertEqual(tracker.finish(time: 1.8, viewportWidth: 700), .snap(-1))
+    }
+
     func testPhaselessInputSettlesAndCanStartAnotherSwipe() {
         var tracker = PageScrollTracker()
         XCTAssertEqual(tracker.update(.init(x: -14, y: 0, time: 1, phase: .none, precise: true), viewportWidth: 700),

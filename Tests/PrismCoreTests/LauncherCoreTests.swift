@@ -50,6 +50,43 @@ final class LauncherCoreTests: XCTestCase {
         XCTAssertEqual(SearchIndex.tokens(in: "\n  \t"), [])
     }
 
+    func testDragFromSortedGridKeepsDisplayedOrderAndHiddenEntries() throws {
+        let first = app("Zebra")
+        let hidden = app("Hidden")
+        let target = app("Alpha")
+        let member = app("Member")
+        let installed = Dictionary(uniqueKeysWithValues: [first, hidden, target, member].map { ($0.id, $0) })
+        var state = LauncherState()
+        state.organization.reconcile([first, hidden, target, member])
+        state.organization.hide([hidden.id], true)
+        state.organization.order.insert(.empty(UUID()), at: 1)
+        let existing = try XCTUnwrap(state.organization.createFolder(name: "Tools", members: [member.id]))
+        state.preferences.sort = .name
+        let displayed = state.organization.displayOrder(installed: installed, preferences: state.preferences)
+        state.organization.adoptDisplayedOrder(displayed)
+        state.preferences.sort = .custom
+        XCTAssertEqual(state.organization.visibleOrder(installed: installed), displayed)
+
+        let group = try XCTUnwrap(state.organization.createFolder(name: "New Folder", members: [target.id, first.id],
+                                                                  at: .app(target.id)))
+        let reopened = try StateFile.decode(StateFile.encode(state))
+        XCTAssertEqual(reopened.organization.folder(containing: first.id)?.id, group)
+        XCTAssertEqual(reopened.organization.folder(containing: member.id)?.id, existing)
+        XCTAssertTrue(reopened.organization.order.contains(.app(hidden.id)))
+        XCTAssertEqual(reopened.organization.visibleOrder(installed: installed), [.folder(group), .folder(existing)])
+    }
+
+    func testReplacementIconChoicesKeepTheirSavedIdentifiers() throws {
+        let selections: [(String, IconStyle)] = [("prism", .prism), ("cobalt", .searchGrid),
+                                                 ("spectrum", .colorGrid), ("rocket", .classicRocket)]
+        for (saved, style) in selections {
+            let input = Data("{\"iconStyle\":\"\(saved)\"}".utf8)
+            let prefs = try JSONDecoder().decode(Preferences.self, from: input)
+            XCTAssertEqual(prefs.iconStyle, style)
+            XCTAssertEqual(try JSONDecoder().decode(Preferences.self, from: JSONEncoder().encode(prefs)).iconStyle, style)
+        }
+    }
+
     func testCustomOrderSurvivesDerivedSortAndBrowsingChange() {
         let apps = [app("Zulu"), app("Alpha"), app("Bravo")]
         let installed = Dictionary(uniqueKeysWithValues: apps.map { ($0.id, $0) })

@@ -1,19 +1,9 @@
 import AppKit
 import SwiftUI
 
-struct TileDragSource: ViewModifier {
-    let enabled: Bool
-    let start: () -> NSItemProvider
-
-    @ViewBuilder
-    func body(content: Content) -> some View {
-        if enabled { content.onDrag(start) } else { content }
-    }
-}
-
 struct TileDrop: ViewModifier {
     enum Target: Equatable {
-        case leading, trailing, folderPending, folderReady
+        case leading, trailing, group
     }
 
     let enabled: Bool
@@ -26,7 +16,6 @@ struct TileDrop: ViewModifier {
     let commit: (Slot, CGFloat, Bool) -> Bool
     @Environment(\.layoutDirection) private var layoutDirection
     @State private var target: Target?
-    @State private var dwell: Timer?
     @State private var id = UUID()
 
     @ViewBuilder
@@ -36,7 +25,7 @@ struct TileDrop: ViewModifier {
                 .onDrop(of: [LauncherDrag.type], delegate: LauncherDrop(
                     session: session, accepts: { $0 != slot }, update: update, exit: { session.clearHighlight(id) }
                 ) { source, point in
-                    commit(source, point.x / max(1, width), target == .folderReady && point.y <= iconSize + 12)
+                    commit(source, fraction(at: point), target(for: source, at: point) == .group)
                 })
                 .overlay(alignment: .top) { indicator.allowsHitTesting(false) }
                 .animation(animation, value: target)
@@ -55,72 +44,53 @@ struct TileDrop: ViewModifier {
                 .frame(maxWidth: .infinity, alignment: target == .leading ? .leading : .trailing)
                 .padding(.horizontal, 2)
                 .transition(.opacity)
-        case .folderPending, .folderReady:
-            let ready = target == .folderReady
+        case .group:
             let shape = RoundedRectangle(cornerRadius: iconSize * 0.27, style: .continuous)
-            shape.fill(ready ? .white.opacity(0.22) : .white.opacity(0.07))
-                .background {
-                    if ready { shape.fill(.thinMaterial).opacity(0.38) }
-                }
-                .overlay { shape.strokeBorder(.white.opacity(ready ? 0.78 : 0.25), lineWidth: 1.5) }
+            shape.fill(.thinMaterial)
+                .opacity(0.4)
+                .overlay { shape.strokeBorder(.white.opacity(0.78), lineWidth: 1.5) }
                 .overlay(alignment: .bottomTrailing) {
-                    if ready {
-                        Image(systemName: "folder.badge.plus")
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundStyle(.white)
-                            .padding(5)
-                            .background(.black.opacity(0.72), in: Capsule())
-                    }
+                    Image(systemName: "folder.badge.plus")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .padding(5)
+                        .background(.black.opacity(0.72), in: Capsule())
                 }
                 .frame(width: iconSize + 12, height: iconSize + 12)
-                .scaleEffect(ready ? 1 : 0.88)
                 .offset(y: -4)
-                .transition(.scale(scale: 0.94).combined(with: .opacity))
+                .transition(.scale(scale: 0.86).combined(with: .opacity))
         case nil:
             EmptyView()
         }
     }
 
+    private func fraction(at point: CGPoint) -> CGFloat { point.x / max(1, width) }
+
+    private func target(for source: Slot, at point: CGPoint) -> Target {
+        let fraction = fraction(at: point)
+        let centerWidth = min(iconSize * 0.39, width * 0.27)
+        if allowsGrouping, source.applicationID != nil,
+           abs(point.x - width / 2) <= centerWidth, (0...iconSize + 8).contains(point.y) {
+            return .group
+        }
+        let before = layoutDirection == .rightToLeft ? fraction >= 0.5 : fraction < 0.5
+        return before ? .leading : .trailing
+    }
+
     private func update(_ source: Slot, _ point: CGPoint) {
         session.showHighlight(id, clear: clear)
-        let fraction = point.x / max(1, width)
-        let center = (0.28...0.72).contains(fraction) && point.y <= iconSize + 12
-        let before = layoutDirection == .rightToLeft ? fraction >= 0.5 : fraction < 0.5
-        var next: Target = before ? .leading : .trailing
-        if allowsGrouping, center, source.applicationID != nil {
-            switch slot {
-            case .app: next = target == .folderReady ? .folderReady : .folderPending
-            case .folder: next = .folderReady
-            case .empty: break
-            }
-        }
-
-        guard target != next else { return }
-        dwell?.invalidate()
-        target = next
-        if next == .folderPending {
-            let timer = Timer(timeInterval: 0.32, repeats: false) { _ in
-                MainActor.assumeIsolated {
-                    if session.source == source, target == .folderPending { target = .folderReady }
-                }
-            }
-            dwell = timer
-            RunLoop.main.add(timer, forMode: .common)
-        }
+        let next = target(for: source, at: point)
+        if target != next { target = next }
     }
 
-    private func clear() {
-        dwell?.invalidate()
-        dwell = nil
-        target = nil
-    }
+    private func clear() { target = nil }
+
 }
 
 struct DropCell: View {
     let width: CGFloat
     let height: CGFloat
     let session: LauncherDrag
-    let click: () -> Void
     let drop: (Slot) -> Bool
     @State private var hovered = false
     @State private var id = UUID()
@@ -131,7 +101,6 @@ struct DropCell: View {
             .background(.white.opacity(hovered ? 0.08 : 0.001), in: RoundedRectangle(cornerRadius: 18))
             .frame(width: width, height: height)
             .contentShape(Rectangle())
-            .onTapGesture(perform: click)
             .onDrop(of: [LauncherDrag.type], delegate: LauncherDrop(session: session, update: { _, _ in
                 session.showHighlight(id) { hovered = false }
                 if !hovered { hovered = true }
@@ -151,14 +120,20 @@ struct TileButton<Icon: View>: View {
     let hitWidth: CGFloat
     let running: Bool
     let motion: LauncherMotion
+    var drag: (() -> Void)?
+    var finishDrag: (() -> Void)?
+    var dragImage: (() -> NSImage?)?
     let action: () -> Void
     @ViewBuilder let icon: () -> Icon
     @State private var hovered = false
+    @State private var lifted = false
 
     var body: some View {
         Button(action: action) {
             VStack(spacing: 3) {
                 icon()
+                    .scaleEffect(lifted && motion.isEnabled ? 1.07 : 1)
+                    .animation(motion.animation(.press), value: lifted)
                     .frame(width: max(34, iconSize), height: max(34, iconSize))
                     .shadow(color: .black.opacity(0.21), radius: 4, y: 2)
                     .scaleEffect(hovered && motion.isEnabled ? 1.022 : 1)
@@ -184,7 +159,7 @@ struct TileButton<Icon: View>: View {
             .foregroundStyle(.white)
             .contentShape(Rectangle())
             .background {
-                if hovered || focused || selected {
+                if lifted || hovered || focused || selected {
                     RoundedRectangle(cornerRadius: 17)
                         .fill(selected ? Color.blue.opacity(0.30) : .white.opacity(focused ? 0.14 : 0.08))
                         .overlay {
@@ -199,6 +174,13 @@ struct TileButton<Icon: View>: View {
         }
         .buttonStyle(LauncherTilePress(animation: motion.animation(.press)))
         .onHover { hovered = $0 }
+        .overlay {
+            if let drag, let finishDrag {
+                TileMouseDrag(name: name, iconSize: iconSize, click: action, lift: { lifted = $0 },
+                              start: drag, finish: finishDrag, dragImage: dragImage ?? { nil })
+                    .accessibilityHidden(true)
+            }
+        }
         .help(name)
         .accessibilityLabel(Text(name))
         .accessibilityValue(running ? Text("Running") : Text(""))

@@ -214,9 +214,20 @@ final class LauncherModel: ObservableObject {
         replaceState(next)
     }
 
+    func editDraggedLayout(_ edit: (inout Organization) -> Void) {
+        var next = state
+        if next.preferences.sort != .custom {
+            next.organization.adoptDisplayedOrder(slots)
+            next.preferences.sort = .custom
+            next.preferences.ascending = true
+        }
+        edit(&next.organization)
+        replaceState(next)
+    }
+
     func drop(_ source: Slot, target: Slot, after: Bool) {
         guard source != target else { return }
-        editOrganization { $0.reorder(source, relativeTo: target, after: after) }
+        editDraggedLayout { $0.reorder(source, relativeTo: target, after: after) }
     }
 
     func clearIcons() { icons.clear(); iconGeneration += 1 }

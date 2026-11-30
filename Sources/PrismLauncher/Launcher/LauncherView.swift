@@ -35,10 +35,14 @@ struct LauncherView: View {
 
     private var canPage: Bool { prefs.browsing == .paged && !searching && openFolder == nil }
 
+    private var emptySpaceGesture: EmptySpaceGesture {
+        EmptySpaceGesture(paged: canPage, controller: controller, click: handleEmptyClick)
+    }
+
     private var emptySurface: some View {
         Color.clear
             .contentShape(Rectangle())
-            .onTapGesture(perform: handleEmptyClick)
+            .modifier(emptySpaceGesture)
             .accessibilityHidden(true)
     }
 
@@ -46,8 +50,8 @@ struct LauncherView: View {
         GeometryReader { bounds in
             let compact = bounds.size.height < 650
             let headerHeight = (compact ? 70.0 : 96.0) + surface.topInset
-            let bottomInset: CGFloat = compact ? 16 : 30
-            let occupied = headerHeight + 36 + bottomInset
+            let bottomInset: CGFloat = compact ? 8 : 12
+            let occupied = headerHeight + 30 + bottomInset
             let width = max(1, min(1_620, bounds.size.width * (bounds.size.width < 1_000 ? 0.92 : 0.81)))
             let height = max(1, bounds.size.height - occupied)
             let geometry = GridGeometry(width: width, height: height, preferences: prefs)
@@ -229,15 +233,11 @@ struct LauncherView: View {
                         tile(slot, iconSize: iconSize, width: cellWidth, height: cellHeight, geometry: geometry, visible: slots)
                     }
                     ForEach(0..<(geometry.capacity - range.count), id: \.self) { offset in
-                        if prefs.sort == .custom {
-                            DropCell(width: cellWidth, height: cellHeight, session: dragSession,
-                                     click: handleEmptyClick) { slot in
-                                moveDrag(slot, to: range.upperBound + offset)
-                                return true
-                            }
-                        } else {
-                            emptySurface.frame(width: cellWidth, height: cellHeight)
+                        DropCell(width: cellWidth, height: cellHeight, session: dragSession) { slot in
+                            moveDrag(slot, to: range.upperBound + offset)
+                            return true
                         }
+                        .modifier(emptySpaceGesture)
                     }
                 }
                 .frame(maxHeight: .infinity, alignment: .top)
@@ -267,14 +267,16 @@ struct LauncherView: View {
     @ViewBuilder
     private func tile(_ slot: Slot, iconSize: CGFloat, width: CGFloat, height: CGFloat,
                       geometry: GridGeometry, visible: [Slot], folderID: UUID? = nil) -> some View {
-        let enabled = !searching && (prefs.sort == .custom || folderID != nil)
+        let enabled = !searching
         let hitWidth = min(width, max(iconSize + 16, prefs.labelSize * 8))
         switch slot {
         case .app(let id):
             if let app = model.installed[id] {
                 TileButton(name: model.name(app), showLabel: prefs.showLabels || folderID != nil, labelSize: prefs.labelSize,
                            selected: selection.ids.contains(id), focused: focus == slot, iconSize: iconSize,
-                           hitWidth: hitWidth, running: model.running.contains(app.path), motion: motion) {
+                           hitWidth: hitWidth, running: model.running.contains(app.path), motion: motion,
+                           drag: enabled ? { beginDrag(slot) } : nil, finishDrag: dragSession.finishNativeDrag,
+                           dragImage: { model.icons.cachedImage(for: app) }) {
                     activate(slot, visible: visible, mouse: true)
                 } icon: {
                     ApplicationIcon(model: model, app: app, size: iconSize).equatable()
@@ -286,7 +288,6 @@ struct LauncherView: View {
                         appMenu(app, geometry: geometry)
                     }
                 }
-                .modifier(TileDragSource(enabled: enabled, start: { beginDrag(slot) }))
                 .frame(width: width, height: height, alignment: .top)
                 .background { if folderID == nil { emptySurface } }
                 .modifier(TileDrop(enabled: enabled, session: dragSession, slot: slot, width: width,
@@ -298,7 +299,8 @@ struct LauncherView: View {
             if let folder = model.folder(id) {
                 TileButton(name: folder.name, showLabel: prefs.showLabels, labelSize: prefs.labelSize,
                            selected: false, focused: focus == slot, iconSize: iconSize, hitWidth: hitWidth,
-                           running: false, motion: motion) {
+                           running: false, motion: motion, drag: enabled ? { beginDrag(slot) } : nil, finishDrag: dragSession.finishNativeDrag,
+                           dragImage: { NSImage(systemSymbolName: "folder.fill", accessibilityDescription: nil) }) {
                     activate(slot, visible: visible, mouse: true)
                 } icon: {
                     FolderIcon(model: model, folder: folder, size: iconSize).equatable()
@@ -310,7 +312,6 @@ struct LauncherView: View {
                         withAnimation(folderMotion) { model.editOrganization { $0.ungroup(id) } }
                     }
                 }
-                .modifier(TileDragSource(enabled: enabled, start: { beginDrag(slot) }))
                 .frame(width: width, height: height, alignment: .top)
                 .background { emptySurface }
                 .modifier(TileDrop(enabled: enabled, session: dragSession, slot: slot, width: width,
@@ -320,23 +321,23 @@ struct LauncherView: View {
             }
         case .empty:
             if enabled {
-                DropCell(width: width, height: height, session: dragSession, click: handleEmptyClick) { source in
+                DropCell(width: width, height: height, session: dragSession) { source in
                     withAnimation(pageMotion) { model.drop(source, target: slot, after: false) }
                     return true
                 }
+                .modifier(emptySpaceGesture)
             } else {
                 emptySurface.frame(width: width, height: height)
             }
         }
     }
 
-    private func beginDrag(_ slot: Slot) -> NSItemProvider {
-        let provider = dragSession.begin(slot, atEdge: controller.turnPageAtDragEdge,
+    private func beginDrag(_ slot: Slot) {
+        dragSession.begin(slot, atEdge: controller.turnPageAtDragEdge,
                                          pointer: controller.launcherPointerAnchor) {
             dragOriginPage = nil
         }
         dragOriginPage = canPage ? page : nil
-        return provider
     }
 
     private func footer(slots: [Slot], geometry: GridGeometry, activePage: Int, displayWidth: CGFloat) -> some View {
@@ -356,7 +357,7 @@ struct LauncherView: View {
                                 }
                                 .accessibilityLabel(Text("Page \(destination + 1)"))
                                 .accessibilityAddTraits(destination == activePage ? .isSelected : [])
-                                .launcherDrop(dragSession, accepts: { _ in prefs.sort == .custom }) { source in
+                                .launcherDrop(dragSession) { source in
                                     moveDrag(source, to: destination * geometry.capacity)
                                     changePage(destination, count: model.slots.count, geometry: geometry)
                                     return true
@@ -789,16 +790,14 @@ private extension LauncherView {
             if let folderID {
                 guard let sourceID = source.applicationID, let target = destination.applicationID else { return false }
                 model.editOrganization { $0.reorderMember(sourceID, before: target, in: folderID, after: after) }
-            } else if grouping, let sourceID = source.applicationID, (0.28...0.72).contains(fraction) {
+            } else if grouping, let sourceID = source.applicationID {
                 switch destination {
                 case .folder(let id):
                     model.editOrganization { $0.move([sourceID], into: id) }
                 case .app(let target):
-                    var folder: UUID?
-                    model.editOrganization {
-                        folder = $0.createFolder(name: String(localized: "New Folder"), members: [target, sourceID], at: destination)
+                    model.editDraggedLayout {
+                        $0.createFolder(name: String(localized: "New Folder"), members: [target, sourceID], at: destination)
                     }
-                    if let folder { showFolder(folder) }
                 case .empty:
                     model.drop(source, target: destination, after: after)
                 }
@@ -811,7 +810,7 @@ private extension LauncherView {
 
     func moveDrag(_ slot: Slot, to index: Int) {
         withAnimation(pageMotion) {
-            model.editOrganization { $0.moveSlot(slot, to: index, installed: model.installed) }
+            model.editDraggedLayout { $0.moveSlot(slot, to: index, installed: model.installed) }
         }
     }
 }

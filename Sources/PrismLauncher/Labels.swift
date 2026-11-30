@@ -57,18 +57,18 @@ extension IconStyle {
     var title: String {
         switch self {
         case .prism: String(localized: "Prism Rocket")
-        case .cobalt: String(localized: "Cobalt Prism")
-        case .spectrum: String(localized: "Spectrum")
-        case .rocket: String(localized: "Orbital")
+        case .searchGrid: String(localized: "Search Grid")
+        case .colorGrid: String(localized: "Color Grid")
+        case .classicRocket: String(localized: "Classic Rocket")
         }
     }
 
     var asset: String {
         switch self {
         case .prism: "PrismIcon"
-        case .cobalt: "CobaltIcon"
-        case .spectrum: "SpectrumIcon"
-        case .rocket: "OrbitalIcon"
+        case .searchGrid: "SearchGridIcon"
+        case .colorGrid: "ColorGridIcon"
+        case .classicRocket: "ClassicRocketIcon"
         }
     }
 }
