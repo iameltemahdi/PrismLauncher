@@ -19,8 +19,7 @@ folders, and search using either an app's original or custom name.
 
 Requires an **Apple Silicon Mac** and **macOS 14 Sonoma or later**. The release
 build uses an ad-hoc signature. Developer ID signing and notarization are
-separate release steps. Run `shasum -a 256 PrismLauncher.zip` (or the downloaded DMG name) and
-compare the result with the matching line in `SHA256SUMS.txt`.
+separate release steps.
 
 The current stable version is **v2.2.7** (build 8).
 
