@@ -1,5 +1,12 @@
 # Changelog
 
+## v2.2.8
+
+- Start dismissing the launcher as soon as you click an app tile, while macOS opens the app.
+- Remove the focus outline from ordinary tile clicks. Keep visible keyboard focus and multi-selection.
+- Open a tile when a press is released over it without starting a drag, even after a brief hold.
+- Refine page, folder, and launcher transitions and reduce grid redraws during animation.
+
 ## v2.2.7
 
 - Kept Prism Rocket and added the Search Grid, Color Grid, and Classic Rocket icons.

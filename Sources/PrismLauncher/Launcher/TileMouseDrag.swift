@@ -5,6 +5,7 @@ struct TileMouseDrag: NSViewRepresentable {
     let name: String
     let iconSize: CGFloat
     let click: () -> Void
+    let press: (Bool) -> Void
     let lift: (Bool) -> Void
     let start: () -> Void
     let finish: () -> Void
@@ -16,6 +17,7 @@ struct TileMouseDrag: NSViewRepresentable {
         view.toolTip = name
         view.iconSize = iconSize
         view.click = click
+        view.press = press
         view.lift = lift
         view.start = start
         view.finish = finish
@@ -25,12 +27,12 @@ struct TileMouseDrag: NSViewRepresentable {
     final class PointerView: NSView, NSDraggingSource {
         var iconSize: CGFloat = 0
         var click: (() -> Void)?
+        var press: ((Bool) -> Void)?
         var lift: ((Bool) -> Void)?
         var start: (() -> Void)?
         var finish: (() -> Void)?
         var dragImage: (() -> NSImage?)?
         private var origin: CGPoint?
-        private var pressTime = 0.0
         private var hold: Timer?
 
         override func hitTest(_ point: NSPoint) -> NSView? {
@@ -46,10 +48,13 @@ struct TileMouseDrag: NSViewRepresentable {
 
         override func mouseDown(with event: NSEvent) {
             origin = convert(event.locationInWindow, from: nil)
-            pressTime = event.timestamp
+            press?(true)
             hold?.invalidate()
             let timer = Timer(timeInterval: 0.23, repeats: false) { [weak self] _ in
-                MainActor.assumeIsolated { self?.lift?(true) }
+                MainActor.assumeIsolated {
+                    self?.press?(false)
+                    self?.lift?(true)
+                }
             }
             hold = timer
             RunLoop.main.add(timer, forMode: .common)
@@ -73,16 +78,17 @@ struct TileMouseDrag: NSViewRepresentable {
         }
 
         override func mouseUp(with event: NSEvent) {
-            let shortClick = origin != nil && event.timestamp - pressTime < 0.23
+            let clicked = origin != nil
                 && bounds.contains(convert(event.locationInWindow, from: nil))
             clearPress()
-            if shortClick { click?() }
+            if clicked { click?() }
         }
 
         private func clearPress() {
             origin = nil
             hold?.invalidate()
             hold = nil
+            press?(false)
             lift?(false)
         }
 

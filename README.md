@@ -1,6 +1,6 @@
 # PrismLauncher
 
-![Release v2.2.7](https://img.shields.io/badge/Release-v2.2.7-6554C0)
+![Release v2.2.8](https://img.shields.io/badge/Release-v2.2.8-6554C0)
 ![macOS 14+ · Apple Silicon](https://img.shields.io/badge/macOS-14%2B%20%7C%20Apple%20Silicon-32343A)
 ![MIT licensed](https://img.shields.io/badge/License-MIT-288358)
 
@@ -21,7 +21,7 @@ Requires an **Apple Silicon Mac** and **macOS 14 Sonoma or later**. The release
 build uses an ad-hoc signature. Developer ID signing and notarization are
 separate release steps.
 
-The current stable version is **v2.2.7** (build 8).
+The current release version is **v2.2.8** (build 9).
 
 ## Features
 

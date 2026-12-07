@@ -15,14 +15,25 @@ struct LauncherMotion {
         guard isEnabled else { return nil }
         let spring: Animation
         switch transition {
-        case .presentation: spring = .spring(response: 0.24, dampingFraction: 0.90)
-        case .dismissal: spring = .spring(response: 0.20, dampingFraction: 0.98)
-        case .search: spring = .spring(response: 0.21, dampingFraction: 1)
-        case .page: spring = .interactiveSpring(response: 0.26, dampingFraction: 0.93, blendDuration: 0.04)
-        case .folder: spring = .spring(response: 0.28, dampingFraction: 0.88)
-        case .hover: spring = .spring(response: 0.20, dampingFraction: 0.90)
-        case .press: spring = .spring(response: 0.18, dampingFraction: 0.91)
+        case .presentation: spring = .smooth(duration: 0.30, extraBounce: 0.02)
+        case .dismissal: spring = .smooth(duration: 0.21)
+        case .search: spring = .smooth(duration: 0.18)
+        case .page: spring = .smooth(duration: 0.32)
+        case .folder: spring = .smooth(duration: 0.28, extraBounce: 0.04)
+        case .hover: spring = .smooth(duration: 0.19)
+        case .press: spring = .smooth(duration: 0.16)
         }
         return speed == 1 ? spring : spring.speed(speed)
+    }
+}
+
+struct LauncherPresentationLayer: ViewModifier {
+    @ObservedObject var presentation: LauncherPresentation
+    var hiddenScale: CGFloat = 1
+
+    func body(content: Content) -> some View {
+        content
+            .scaleEffect(presentation.isPresented ? 1 : hiddenScale)
+            .opacity(presentation.isPresented ? 1 : 0)
     }
 }

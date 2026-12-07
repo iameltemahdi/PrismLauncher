@@ -126,18 +126,19 @@ struct TileButton<Icon: View>: View {
     let action: () -> Void
     @ViewBuilder let icon: () -> Icon
     @State private var hovered = false
+    @State private var pressed = false
     @State private var lifted = false
 
     var body: some View {
         Button(action: action) {
             VStack(spacing: 3) {
                 icon()
-                    .scaleEffect(lifted && motion.isEnabled ? 1.07 : 1)
+                    .frame(width: iconSize, height: iconSize)
+                    .scaleEffect(motion.isEnabled ? (lifted ? 1.06 : pressed ? 0.95 : hovered ? 1.02 : 1) : 1)
+                    .animation(motion.animation(.press), value: pressed)
                     .animation(motion.animation(.press), value: lifted)
-                    .frame(width: max(34, iconSize), height: max(34, iconSize))
-                    .shadow(color: .black.opacity(0.21), radius: 4, y: 2)
-                    .scaleEffect(hovered && motion.isEnabled ? 1.022 : 1)
                     .animation(motion.animation(.hover), value: hovered)
+                    .shadow(color: .black.opacity(0.21), radius: 4, y: 2)
                     .overlay(alignment: .topTrailing) {
                         if selected {
                             Image(systemName: "checkmark.circle.fill")
@@ -159,24 +160,24 @@ struct TileButton<Icon: View>: View {
             .foregroundStyle(.white)
             .contentShape(Rectangle())
             .background {
-                if lifted || hovered || focused || selected {
-                    RoundedRectangle(cornerRadius: 17)
-                        .fill(selected ? Color.blue.opacity(0.30) : .white.opacity(focused ? 0.14 : 0.08))
-                        .overlay {
-                            if focused || selected {
-                                RoundedRectangle(cornerRadius: 17)
-                                    .strokeBorder(.white.opacity(focused ? 0.76 : 0.29), lineWidth: focused ? 1.5 : 1)
-                            }
+                RoundedRectangle(cornerRadius: 17)
+                    .fill(selected ? Color.blue.opacity(0.30) : .white.opacity(focused ? 0.14 : 0.08))
+                    .opacity(lifted || hovered || focused || selected ? 1 : 0)
+                    .animation(motion.animation(.hover), value: hovered)
+                    .overlay {
+                        if focused || selected {
+                            RoundedRectangle(cornerRadius: 17)
+                                .strokeBorder(.white.opacity(focused ? 0.76 : 0.29), lineWidth: focused ? 1.5 : 1)
                         }
-                        .padding(.horizontal, 5)
-                }
+                    }
+                    .padding(.horizontal, 5)
             }
         }
         .buttonStyle(LauncherTilePress(animation: motion.animation(.press)))
         .onHover { hovered = $0 }
         .overlay {
             if let drag, let finishDrag {
-                TileMouseDrag(name: name, iconSize: iconSize, click: action, lift: { lifted = $0 },
+                TileMouseDrag(name: name, iconSize: iconSize, click: action, press: { pressed = $0 }, lift: { lifted = $0 },
                               start: drag, finish: finishDrag, dragImage: dragImage ?? { nil })
                     .accessibilityHidden(true)
             }
@@ -204,7 +205,7 @@ struct ApplicationIcon: View, Equatable {
     let app: InstalledApp
     let size: CGFloat
     let generation: Int
-    @State private var image: NSImage?
+    @State private var loaded: (revision: IconRevision, image: NSImage)?
 
     init(model: LauncherModel, app: InstalledApp, size: CGFloat) {
         self.init(icons: model.icons, app: app, size: size, generation: model.iconGeneration)
@@ -222,8 +223,10 @@ struct ApplicationIcon: View, Equatable {
     }
 
     var body: some View {
+        let revision = IconRevision(app: app, generation: generation)
+        let rendered = loaded?.revision == revision ? loaded?.image : icons.cachedImage(for: app)
         Group {
-            if let rendered = image ?? icons.cachedImage(for: app) {
+            if let rendered {
                 Image(nsImage: rendered).resizable().interpolation(.high).scaledToFit()
             } else {
                 Image(systemName: "app").resizable().scaledToFit().padding(size * 0.20)
@@ -232,9 +235,10 @@ struct ApplicationIcon: View, Equatable {
         }
         .frame(width: max(1, size), height: max(1, size))
         .accessibilityHidden(true)
-        .task(id: IconRevision(app: app, generation: generation)) {
-            let loaded = await icons.image(for: app)
-            if !Task.isCancelled { image = loaded }
+        .task(id: rendered == nil ? revision : nil) {
+            guard rendered == nil else { return }
+            let image = await icons.image(for: app)
+            if !Task.isCancelled { loaded = (revision, image) }
         }
     }
 

@@ -19,6 +19,8 @@ struct LauncherView: View {
     @State private var query = ""
     @State private var page = 0
     @State private var pagePosition = PagePosition()
+    @State private var pageAnimationRevision = 0
+    @State private var outgoingPages = Set<Int>()
     @State private var focus: Slot?
     @State private var selection = AppSelection()
     @State private var openFolder: UUID?
@@ -26,7 +28,7 @@ struct LauncherView: View {
     @State private var dragSession = LauncherDrag()
     @State private var dragOriginPage: Int?
 
-    private var searching: Bool { !SearchIndex.tokens(in: query).isEmpty }
+    private var searching: Bool { query.contains { !$0.isWhitespace } }
     private var prefs: Preferences { model.preferences }
     private var motion: LauncherMotion { LauncherMotion(preferences: prefs, reduceMotion: reduceMotion) }
     private var usesMotion: Bool { motion.isEnabled }
@@ -54,57 +56,50 @@ struct LauncherView: View {
             let occupied = headerHeight + 30 + bottomInset
             let width = max(1, min(1_620, bounds.size.width * (bounds.size.width < 1_000 ? 0.92 : 0.81)))
             let height = max(1, bounds.size.height - occupied)
-            let geometry = GridGeometry(width: width, height: height, preferences: prefs)
-            let layoutWidth = prefs.gridAlignment == .start
-                ? min(width, CGFloat(geometry.columns) * (prefs.iconSize + 48 + prefs.horizontalSpacing))
-                : width
+            let metrics = LauncherGridMetrics(width: width, height: height, preferences: prefs)
+            let geometry = metrics.geometry
             let slots = searching ? model.search(query).map { Slot.app($0.id) } : model.slots
             let maxPage = geometry.pageCount(for: slots.count) - 1
             let activePage = min(page, maxPage)
 
             ZStack {
                 LauncherBackground(preferences: prefs, wallpaper: surface.wallpaper)
-                    .opacity(surface.isPresented ? 1 : 0)
+                    .modifier(LauncherPresentationLayer(presentation: surface.presentation))
                 emptySurface
-                VStack(spacing: 0) {
-                    searchBar.padding(.top, surface.topInset + (compact ? 9 : 16)).frame(height: headerHeight, alignment: .top)
-                    grid(slots: slots, geometry: geometry, activePage: activePage, width: layoutWidth, height: height)
-                        .frame(width: layoutWidth, height: height)
-                        .frame(width: width, alignment: prefs.gridAlignment == .start ? .leading : .center)
-                        .background { emptySurface }
-                    footer(slots: slots, geometry: geometry, activePage: activePage, displayWidth: bounds.size.width)
-                    Spacer(minLength: 0)
+                ZStack {
+                    VStack(spacing: 0) {
+                        searchBar.padding(.top, surface.topInset + (compact ? 9 : 16))
+                            .frame(height: headerHeight, alignment: .top)
+                        grid(slots: slots, metrics: metrics, activePage: activePage,
+                             gridRegionWidth: width, viewportWidth: bounds.size.width)
+                            .frame(width: bounds.size.width, height: height)
+                            .animation(motion.animation(.search), value: searching)
+                        footer(slots: slots, geometry: geometry, activePage: activePage, displayWidth: bounds.size.width)
+                        Spacer(minLength: 0)
+                    }
+                    .accessibilityHidden(openFolder != nil)
+                    if let id = openFolder, let folder = model.folder(id) {
+                        folderBackdrop(folder)
+                            .transition(usesMotion ? .opacity : .identity)
+                            .zIndex(1)
+                        folderOverlay(folder, geometry: geometry, bounds: bounds.size)
+                            .transition(folderTransition(in: bounds.size))
+                            .zIndex(2)
+                    }
                 }
-                .accessibilityHidden(openFolder != nil)
-                .opacity(surface.isPresented ? 1 : 0)
-                .scaleEffect(surface.isPresented || !usesMotion ? 1 : 0.987)
-                if let id = openFolder, let folder = model.folder(id) {
-                    folderBackdrop(folder)
-                        .opacity(surface.isPresented ? 1 : 0)
-                        .transition(usesMotion ? .opacity : .identity)
-                    folderOverlay(folder, geometry: geometry, bounds: bounds.size)
-                        .opacity(surface.isPresented ? 1 : 0)
-                        .transition(usesMotion ? .scale(scale: 0.90, anchor: folderOrigin).combined(with: .opacity) : .identity)
-                        .zIndex(1)
-                }
+                .modifier(LauncherPresentationLayer(presentation: surface.presentation, hiddenScale: usesMotion ? 0.955 : 1))
             }
             .onReceive(controller.navigation) { key in
-                handle(key, slots: slots, geometry: geometry, activePage: activePage, layoutWidth: layoutWidth)
+                handle(key, slots: slots, geometry: geometry, activePage: activePage, viewportWidth: bounds.size.width)
             }
             .onReceive(controller.didPresent) {
                 resetPresentation()
                 searchFocused = false
             }
-            .onChange(of: canPage ? layoutWidth : nil, initial: true) {
-                controller.configurePaging(width: canPage ? layoutWidth : nil)
+            .onChange(of: canPage ? bounds.size.width : nil, initial: true) {
+                controller.configurePaging(width: canPage ? bounds.size.width : nil)
             }
-            .onChange(of: surface.isPresented) {
-                if !surface.isPresented { dragSession.end() }
-            }
-            .onChange(of: query) {
-                focus = nil
-                selection.clear()
-            }
+            .onReceive(controller.didDismiss) { dragSession.end() }
             .onChange(of: slots.count) {
                 if !searching { page = min(page, maxPage) }
                 if let focus, !slots.contains(focus), openFolder == nil { self.focus = nil }
@@ -199,15 +194,10 @@ struct LauncherView: View {
     }
 
     @ViewBuilder
-    private func grid(slots: [Slot], geometry: GridGeometry, activePage: Int,
-                      width: CGFloat, height: CGFloat) -> some View {
-        let horizontal = min(prefs.horizontalSpacing, width / 28)
-        let vertical = min(prefs.verticalSpacing, height / 30)
-        let cellWidth = max(44, (width - Double(geometry.columns - 1) * horizontal) / Double(geometry.columns))
-        let cellHeight = max(51, (height - Double(geometry.rows - 1) * vertical) / Double(geometry.rows))
-        let iconSize = min(prefs.iconSize, cellWidth - 12, cellHeight - (prefs.showLabels ? prefs.labelSize + 12 : 9))
-        let columns = Array(repeating: GridItem(.fixed(cellWidth), spacing: horizontal, alignment: .top),
-                            count: geometry.columns)
+    private func grid(slots: [Slot], metrics: LauncherGridMetrics, activePage: Int,
+                      gridRegionWidth: CGFloat, viewportWidth: CGFloat) -> some View {
+        let geometry = metrics.geometry
+        let alignment: Alignment = prefs.gridAlignment == .start ? .topLeading : .top
         let paged = prefs.browsing == .paged && !searching
 
         if slots.isEmpty, searching || !model.scanning {
@@ -225,35 +215,45 @@ struct LauncherView: View {
             ProgressView().controlSize(.large).accessibilityLabel(Text("Finding Applications"))
         } else if paged {
             PageViewport(position: pagePosition, page: activePage, count: geometry.pageCount(for: slots.count),
-                         width: width, height: height, rtl: layoutDirection == .rightToLeft,
-                         dragOriginPage: dragOriginPage) { index in
+                         width: viewportWidth, height: metrics.height, rtl: layoutDirection == .rightToLeft,
+                         dragOriginPage: dragOriginPage, outgoingPages: outgoingPages) { index, interactive in
                 let range = geometry.range(of: index, count: slots.count)
-                LazyVGrid(columns: columns, alignment: .center, spacing: vertical) {
-                    ForEach(Array(slots[range])) { slot in
-                        tile(slot, iconSize: iconSize, width: cellWidth, height: cellHeight, geometry: geometry, visible: slots)
+                LauncherPageGrid(metrics: metrics) {
+                    ForEach(slots[range]) { slot in
+                        tile(slot, iconSize: metrics.iconSize, width: metrics.cellWidth, height: metrics.cellHeight,
+                             geometry: geometry, visible: slots, allowsDrag: interactive)
                     }
                     ForEach(0..<(geometry.capacity - range.count), id: \.self) { offset in
-                        DropCell(width: cellWidth, height: cellHeight, session: dragSession) { slot in
-                            moveDrag(slot, to: range.upperBound + offset)
-                            return true
+                        if interactive {
+                            DropCell(width: metrics.cellWidth, height: metrics.cellHeight, session: dragSession) { slot in
+                                moveDrag(slot, to: range.upperBound + offset)
+                                return true
+                            }
+                            .modifier(emptySpaceGesture)
+                        } else {
+                            Color.clear
                         }
-                        .modifier(emptySpaceGesture)
                     }
                 }
-                .frame(maxHeight: .infinity, alignment: .top)
-                .background { emptySurface }
+                .frame(width: gridRegionWidth, alignment: alignment)
             }
         } else {
+            let columns = Array(repeating: GridItem(.fixed(metrics.cellWidth), spacing: metrics.horizontalSpacing,
+                                                    alignment: .top), count: geometry.columns)
+            let allowsDrag = !searching
             ScrollViewReader { proxy in
                 ScrollView {
-                    LazyVGrid(columns: columns, alignment: .center, spacing: vertical) {
+                    LazyVGrid(columns: columns, spacing: metrics.verticalSpacing) {
                         ForEach(slots) { slot in
-                            tile(slot, iconSize: iconSize, width: cellWidth, height: cellHeight,
-                                 geometry: geometry, visible: slots)
+                            tile(slot, iconSize: metrics.iconSize, width: metrics.cellWidth, height: metrics.cellHeight,
+                                 geometry: geometry, visible: slots, allowsDrag: allowsDrag)
                         }
                     }
+                    .frame(width: metrics.width)
+                    .frame(width: gridRegionWidth, alignment: alignment)
+                    .frame(width: viewportWidth)
                     .padding(.bottom, 10)
-                    .frame(minHeight: height, alignment: .top)
+                    .frame(minHeight: metrics.height, alignment: .top)
                     .background { emptySurface }
                 }
                 .scrollIndicators(.automatic)
@@ -266,8 +266,8 @@ struct LauncherView: View {
 
     @ViewBuilder
     private func tile(_ slot: Slot, iconSize: CGFloat, width: CGFloat, height: CGFloat,
-                      geometry: GridGeometry, visible: [Slot], folderID: UUID? = nil) -> some View {
-        let enabled = !searching
+                      geometry: GridGeometry, visible: [Slot], folderID: UUID? = nil,
+                      allowsDrag: Bool = true) -> some View {
         let hitWidth = min(width, max(iconSize + 16, prefs.labelSize * 8))
         switch slot {
         case .app(let id):
@@ -275,7 +275,7 @@ struct LauncherView: View {
                 TileButton(name: model.name(app), showLabel: prefs.showLabels || folderID != nil, labelSize: prefs.labelSize,
                            selected: selection.ids.contains(id), focused: focus == slot, iconSize: iconSize,
                            hitWidth: hitWidth, running: model.running.contains(app.path), motion: motion,
-                           drag: enabled ? { beginDrag(slot) } : nil, finishDrag: dragSession.finishNativeDrag,
+                           drag: allowsDrag ? { beginDrag(slot) } : nil, finishDrag: dragSession.finishNativeDrag,
                            dragImage: { model.icons.cachedImage(for: app) }) {
                     activate(slot, visible: visible, mouse: true)
                 } icon: {
@@ -289,8 +289,7 @@ struct LauncherView: View {
                     }
                 }
                 .frame(width: width, height: height, alignment: .top)
-                .background { if folderID == nil { emptySurface } }
-                .modifier(TileDrop(enabled: enabled, session: dragSession, slot: slot, width: width,
+                .modifier(TileDrop(enabled: allowsDrag, session: dragSession, slot: slot, width: width,
                                    iconSize: iconSize, allowsGrouping: folderID == nil, animation: motion.animation(.hover)) {
                     drop($0, onto: slot, fraction: $1, grouping: $2, folderID: folderID)
                 })
@@ -299,7 +298,7 @@ struct LauncherView: View {
             if let folder = model.folder(id) {
                 TileButton(name: folder.name, showLabel: prefs.showLabels, labelSize: prefs.labelSize,
                            selected: false, focused: focus == slot, iconSize: iconSize, hitWidth: hitWidth,
-                           running: false, motion: motion, drag: enabled ? { beginDrag(slot) } : nil, finishDrag: dragSession.finishNativeDrag,
+                           running: false, motion: motion, drag: allowsDrag ? { beginDrag(slot) } : nil, finishDrag: dragSession.finishNativeDrag,
                            dragImage: { NSImage(systemSymbolName: "folder.fill", accessibilityDescription: nil) }) {
                     activate(slot, visible: visible, mouse: true)
                 } icon: {
@@ -313,21 +312,20 @@ struct LauncherView: View {
                     }
                 }
                 .frame(width: width, height: height, alignment: .top)
-                .background { emptySurface }
-                .modifier(TileDrop(enabled: enabled, session: dragSession, slot: slot, width: width,
+                .modifier(TileDrop(enabled: allowsDrag, session: dragSession, slot: slot, width: width,
                                    iconSize: iconSize, allowsGrouping: true, animation: motion.animation(.hover)) {
                     drop($0, onto: slot, fraction: $1, grouping: $2, folderID: nil)
                 })
             }
         case .empty:
-            if enabled {
+            if allowsDrag {
                 DropCell(width: width, height: height, session: dragSession) { source in
                     withAnimation(pageMotion) { model.drop(source, target: slot, after: false) }
                     return true
                 }
                 .modifier(emptySpaceGesture)
             } else {
-                emptySurface.frame(width: width, height: height)
+                Color.clear.frame(width: width, height: height)
             }
         }
     }
@@ -394,6 +392,14 @@ struct LauncherView: View {
 
     private func folderColumns(for displayWidth: CGFloat) -> Int {
         min(6, max(2, Int(folderWidth(for: displayWidth) / 100)))
+    }
+
+    private func folderTransition(in bounds: CGSize) -> AnyTransition {
+        guard usesMotion else { return .identity }
+        return .scale(scale: 0.87)
+            .combined(with: .offset(x: (folderOrigin.x - 0.5) * bounds.width * 0.25,
+                                    y: (folderOrigin.y - 0.5) * bounds.height * 0.25))
+            .combined(with: .opacity)
     }
 
     private func folderOverlay(_ folder: AppFolder, geometry: GridGeometry, bounds: CGSize) -> some View {
@@ -629,15 +635,17 @@ struct LauncherView: View {
 
 private extension LauncherView {
     func activate(_ slot: Slot, visible: [Slot], mouse: Bool) {
-        focus = slot
         switch slot {
         case .app(let id):
             let flags = mouse ? NSEvent.modifierFlags : []
             if flags.contains(.shift) {
+                focus = slot
                 selection.extend(to: id, in: visible)
             } else if flags.contains(.command) {
+                focus = slot
                 selection.toggle(id)
             } else if let app = model.installed[id] {
+                if mouse { focus = nil }
                 selection.clear(anchor: id)
                 model.launch(app)
             }
@@ -683,7 +691,9 @@ private extension LauncherView {
 
     func updateQuery(_ value: String) {
         guard query != value else { return }
-        withAnimation(motion.animation(.search)) { query = value }
+        query = value
+        focus = nil
+        selection.clear()
     }
 
     func resetPresentation() {
@@ -693,22 +703,39 @@ private extension LauncherView {
         focus = nil
         selection.clear()
         pagePosition.offset = 0
+        pageAnimationRevision += 1
+        outgoingPages.removeAll()
     }
 
     func changePage(_ next: Int, count: Int, geometry: GridGeometry, resetFocus: Bool = true) {
         let destination = min(max(0, next), geometry.pageCount(for: count) - 1)
         controller.cancelPageScroll()
+        guard destination != page || pagePosition.offset != 0 else { return }
         let delta = abs(destination - page)
-        withAnimation(delta <= 1 ? pageMotion : nil) {
+        let update = {
             pagePosition.offset = 0
             if destination != page {
                 page = destination
                 if resetFocus { focus = nil }
             }
         }
+        pageAnimationRevision += 1
+        let revision = pageAnimationRevision
+        if delta <= 1, let pageMotion {
+            // A second wheel event may arrive while the previous page is still visible.
+            if delta == 1 { outgoingPages.insert(page) }
+            withAnimation(pageMotion, completionCriteria: .removed, update) {
+                if revision == pageAnimationRevision { outgoingPages.removeAll() }
+            }
+        } else {
+            withAnimation(nil) {
+                outgoingPages.removeAll()
+                update()
+            }
+        }
     }
 
-    func handle(_ command: LauncherKey, slots: [Slot], geometry: GridGeometry, activePage: Int, layoutWidth: CGFloat) {
+    func handle(_ command: LauncherKey, slots: [Slot], geometry: GridGeometry, activePage: Int, viewportWidth: CGFloat) {
         let folder = openFolder.flatMap(model.folder)
         let visible = folder.map { model.members($0).map { Slot.app($0.id) } } ?? slots
         let isPaged = folder == nil && !searching && prefs.browsing == .paged
@@ -748,7 +775,7 @@ private extension LauncherView {
             let logical = layoutDirection == .rightToLeft ? -points : points
             let atEdge = (logical > 0 && activePage == 0)
                 || (logical < 0 && activePage + 1 == geometry.pageCount(for: visible.count))
-            let limit = layoutWidth * 0.92
+            let limit = viewportWidth
             let offset = min(max(points, -limit), limit) * (atEdge ? 0.22 : 1)
             guard pagePosition.offset != offset else { return }
             var transaction = Transaction()

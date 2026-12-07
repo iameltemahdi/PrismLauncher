@@ -16,7 +16,7 @@ final class LauncherModel: ObservableObject {
     let icons = AppIcons()
     var report: ((String, String) -> Void)?
     var onPreferencesChanged: ((Preferences, Preferences) -> Void)?
-    var onLaunched: ((Bool) -> Void)?
+    var onLaunchRequested: (() -> Void)?
     var keepLauncherOpen: (() -> Bool)?
     var onReady: (() -> Void)?
     private var searchIndex = LauncherSearch(apps: [], details: [:])
@@ -240,6 +240,7 @@ final class LauncherModel: ObservableObject {
         }
         let config = NSWorkspace.OpenConfiguration()
         config.activates = keepLauncherOpen?() != true
+        if preferences.closeOnLaunch { onLaunchRequested?() }
         NSWorkspace.shared.openApplication(at: app.url, configuration: config) { [weak self] _, error in
             Task { @MainActor in
                 guard let self else { return }
@@ -248,7 +249,6 @@ final class LauncherModel: ObservableObject {
                     return
                 }
                 self.editOrganization { $0.apps[app.id]?.lastOpened = Date() }
-                self.onLaunched?(self.preferences.closeOnLaunch)
             }
         }
     }

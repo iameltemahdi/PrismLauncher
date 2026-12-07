@@ -210,6 +210,36 @@ struct GridGeometry: Equatable {
     }
 }
 
+struct LauncherGridMetrics {
+    let geometry: GridGeometry
+    let width: Double
+    let height: Double
+    let cellWidth: Double
+    let cellHeight: Double
+    let horizontalSpacing: Double
+    let verticalSpacing: Double
+    let iconSize: Double
+
+    init(width: Double, height: Double, preferences: Preferences) {
+        self.height = max(1, height)
+        let availableWidth = max(1, width)
+        let geometry = GridGeometry(width: availableWidth, height: self.height, preferences: preferences)
+        self.geometry = geometry
+        if preferences.gridAlignment == .start {
+            self.width = min(availableWidth,
+                             Double(geometry.columns) * (preferences.iconSize + 48 + preferences.horizontalSpacing))
+        } else {
+            self.width = availableWidth
+        }
+        horizontalSpacing = min(preferences.horizontalSpacing, self.width / 28)
+        verticalSpacing = min(preferences.verticalSpacing, self.height / 30)
+        cellWidth = (self.width - Double(geometry.columns - 1) * horizontalSpacing) / Double(geometry.columns)
+        cellHeight = (self.height - Double(geometry.rows - 1) * verticalSpacing) / Double(geometry.rows)
+        let labelSpace = preferences.showLabels ? preferences.labelSize + 12 : 9
+        iconSize = max(1, min(preferences.iconSize, cellWidth - 12, cellHeight - labelSpace))
+    }
+}
+
 enum SearchIndex {
     static func key(_ value: String) -> String {
         value.folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive],

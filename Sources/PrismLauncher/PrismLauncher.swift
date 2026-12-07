@@ -31,10 +31,20 @@ final class LauncherWindow: NSWindow {
 }
 
 @MainActor
-final class LauncherSurface: ObservableObject {
+final class LauncherPresentation: ObservableObject {
     @Published var isPresented = false
+}
+
+@MainActor
+final class LauncherSurface: ObservableObject {
+    let presentation = LauncherPresentation()
     @Published var wallpaper: URL?
     @Published var topInset: CGFloat = 0
+
+    var isPresented: Bool {
+        get { presentation.isPresented }
+        set { presentation.isPresented = newValue }
+    }
 }
 
 @MainActor
@@ -42,6 +52,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
     let model: LauncherModel
     let navigation = PassthroughSubject<LauncherKey, Never>()
     let didPresent = PassthroughSubject<Void, Never>()
+    let didDismiss = PassthroughSubject<Void, Never>()
     let surface = LauncherSurface()
     @Published private(set) var brandImage = NSImage()
     @Published private(set) var hotkeyStatus = ""
@@ -77,6 +88,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
     private var pointerDrag = PagePointerDrag()
     private var pointerRegion: UUID?
     private var pageScrollIdle: Task<Void, Never>?
+    private var pageScrollDeadline: ContinuousClock.Instant?
+    private var pageScrollEndTime: TimeInterval = 0
     private var pagingWidth: CGFloat?
     private var pinchTravel: CGFloat = 0
     private var presentationRevision = 0
@@ -88,8 +101,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
     #endif
 
     var launcherWidth: CGFloat { launcher.frame.width }
-    var version: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "2.2.7" }
-    var build: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "8" }
+    var version: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "2.2.8" }
+    var build: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "9" }
     var repository: String {
         if !model.preferences.releaseRepository.isEmpty { return model.preferences.releaseRepository }
         return Bundle.main.object(forInfoDictionaryKey: "PrismReleaseRepository") as? String ?? ""
@@ -139,7 +152,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
 
         model.report = { [weak self] title, details in self?.message(title, details: details) }
         model.onPreferencesChanged = { [weak self] previous, current in self?.preferencesChanged(previous, current) }
-        model.onLaunched = { [weak self] close in if close { self?.dismiss(restore: false) } }
+        model.onLaunchRequested = { [weak self] in self?.dismiss(restore: false) }
         model.keepLauncherOpen = { [weak self] in self?.launcher.isVisible == true && self?.model.preferences.closeOnLaunch == false }
         model.onReady = { [weak self] in self?.startPresentation() }
         shortcuts.onPress = { [weak self] in self?.toggleLauncher() }
@@ -323,6 +336,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
         cancelPageScroll()
         closingLauncher = true
         launcher.ignoresMouseEvents = true
+        didDismiss.send()
         stopWatchingOutsideClicks()
         presentationRevision += 1
         let revision = presentationRevision
@@ -695,6 +709,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
     func cancelPageScroll() {
         pageScrollIdle?.cancel()
         pageScrollIdle = nil
+        pageScrollDeadline = nil
         pageScroll.reset()
     }
 
@@ -713,19 +728,29 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
                                              momentum: !event.momentumPhase.isEmpty)
         let action = pageScroll.update(input, viewportWidth: width)
         if action.settleWhenIdle {
-            pageScrollIdle?.cancel()
-            let time = input.time + 0.094
-            pageScrollIdle = Task { @MainActor [weak self] in
-                try? await Task.sleep(for: .milliseconds(94))
-                guard let self, !Task.isCancelled else { return }
-                sendPageScroll(pageScroll.finish(time: time, viewportWidth: width))
-            }
-        } else if case .snap = action {
-            pageScrollIdle?.cancel()
-            pageScrollIdle = nil
+            schedulePageScrollSettle(time: input.time, width: width)
         }
         sendPageScroll(action)
         return action != .passThrough
+    }
+
+    private func schedulePageScrollSettle(time: TimeInterval, width: CGFloat) {
+        let clock = ContinuousClock()
+        pageScrollDeadline = clock.now.advanced(by: .milliseconds(94))
+        pageScrollEndTime = time + 0.094
+        // A phaseless mouse wheel burst only needs one pending timer.
+        guard pageScrollIdle == nil else { return }
+        pageScrollIdle = Task { @MainActor [weak self] in
+            while let deadline = self?.pageScrollDeadline {
+                try? await clock.sleep(until: deadline)
+                guard let self, !Task.isCancelled else { return }
+                guard deadline == pageScrollDeadline else { continue }
+                pageScrollIdle = nil
+                pageScrollDeadline = nil
+                sendPageScroll(pageScroll.finish(time: pageScrollEndTime, viewportWidth: width))
+                return
+            }
+        }
     }
 
     private func sendPageScroll(_ action: PageScrollTracker.Action) {
