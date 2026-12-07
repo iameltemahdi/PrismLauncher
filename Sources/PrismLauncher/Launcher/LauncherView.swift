@@ -20,7 +20,7 @@ struct LauncherView: View {
     @State private var page = 0
     @State private var pagePosition = PagePosition()
     @State private var pageAnimationRevision = 0
-    @State private var outgoingPages = Set<Int>()
+    @State private var transitionPages: Set<Int>?
     @State private var focus: Slot?
     @State private var selection = AppSelection()
     @State private var openFolder: UUID?
@@ -101,11 +101,13 @@ struct LauncherView: View {
             }
             .onReceive(controller.didDismiss) { dragSession.end() }
             .onChange(of: slots.count) {
-                if !searching { page = min(page, maxPage) }
+                if !searching, page > maxPage { resetPage(to: maxPage) }
                 if let focus, !slots.contains(focus), openFolder == nil { self.focus = nil }
             }
-            .onChange(of: geometry) { page = min(page, maxPage) }
-            .onChange(of: prefs.browsing) { page = 0; focus = nil }
+            .onChange(of: geometry) {
+                if !searching, page > maxPage { resetPage(to: maxPage) }
+            }
+            .onChange(of: prefs.browsing) { resetPage(to: 0); focus = nil }
             .onChange(of: prefs.sort) { focus = nil }
         }
         .preferredColorScheme(prefs.appearance == .system ? nil : prefs.appearance == .dark ? .dark : .light)
@@ -214,25 +216,21 @@ struct LauncherView: View {
         } else if slots.isEmpty {
             ProgressView().controlSize(.large).accessibilityLabel(Text("Finding Applications"))
         } else if paged {
-            PageViewport(position: pagePosition, page: activePage, count: geometry.pageCount(for: slots.count),
-                         width: viewportWidth, height: metrics.height, rtl: layoutDirection == .rightToLeft,
-                         dragOriginPage: dragOriginPage, outgoingPages: outgoingPages) { index, interactive in
+            let count = geometry.pageCount(for: slots.count)
+            PageViewport(position: pagePosition, page: activePage, pages: renderedPages(around: activePage, count: count),
+                         width: viewportWidth, height: metrics.height, rtl: layoutDirection == .rightToLeft) { index in
                 let range = geometry.range(of: index, count: slots.count)
                 LauncherPageGrid(metrics: metrics) {
                     ForEach(slots[range]) { slot in
                         tile(slot, iconSize: metrics.iconSize, width: metrics.cellWidth, height: metrics.cellHeight,
-                             geometry: geometry, visible: slots, allowsDrag: interactive)
+                             geometry: geometry, visible: slots)
                     }
                     ForEach(0..<(geometry.capacity - range.count), id: \.self) { offset in
-                        if interactive {
-                            DropCell(width: metrics.cellWidth, height: metrics.cellHeight, session: dragSession) { slot in
-                                moveDrag(slot, to: range.upperBound + offset)
-                                return true
-                            }
-                            .modifier(emptySpaceGesture)
-                        } else {
-                            Color.clear
+                        DropCell(width: metrics.cellWidth, height: metrics.cellHeight, session: dragSession) { slot in
+                            moveDrag(slot, to: range.upperBound + offset)
+                            return true
                         }
+                        .modifier(emptySpaceGesture)
                     }
                 }
                 .frame(width: gridRegionWidth, alignment: alignment)
@@ -702,36 +700,51 @@ private extension LauncherView {
         query = ""
         focus = nil
         selection.clear()
-        pagePosition.offset = 0
+        resetPage(to: page)
+    }
+
+    func resetPage(to destination: Int) {
         pageAnimationRevision += 1
-        outgoingPages.removeAll()
+        withAnimation(nil) {
+            transitionPages = nil
+            page = destination
+            pagePosition.progress = CGFloat(destination)
+        }
+    }
+
+    func neighboringPages(around page: Int, count: Int) -> Set<Int> {
+        Set([page - 1, page, page + 1].filter { (0..<count).contains($0) })
+    }
+
+    func renderedPages(around page: Int, count: Int) -> [Int] {
+        var indices = transitionPages ?? neighboringPages(around: page, count: count)
+        indices.insert(page)
+        if let dragOriginPage { indices.insert(dragOriginPage) }
+        return indices.filter { (0..<count).contains($0) }.sorted()
     }
 
     func changePage(_ next: Int, count: Int, geometry: GridGeometry, resetFocus: Bool = true) {
-        let destination = min(max(0, next), geometry.pageCount(for: count) - 1)
+        let pageCount = geometry.pageCount(for: count)
+        let destination = min(max(0, next), pageCount - 1)
         controller.cancelPageScroll()
-        guard destination != page || pagePosition.offset != 0 else { return }
+        guard destination != page || pagePosition.progress != CGFloat(destination) else { return }
+        if destination != page, resetFocus { focus = nil }
         let delta = abs(destination - page)
-        let update = {
-            pagePosition.offset = 0
-            if destination != page {
-                page = destination
-                if resetFocus { focus = nil }
-            }
-        }
-        pageAnimationRevision += 1
-        let revision = pageAnimationRevision
         if delta <= 1, let pageMotion {
-            // A second wheel event may arrive while the previous page is still visible.
-            if delta == 1 { outgoingPages.insert(page) }
-            withAnimation(pageMotion, completionCriteria: .removed, update) {
-                if revision == pageAnimationRevision { outgoingPages.removeAll() }
+            // Keep the visible pages mounted and prepare the next neighbor after settling.
+            var indices = transitionPages ?? neighboringPages(around: page, count: pageCount)
+            indices.insert(destination)
+            transitionPages = indices
+            page = destination
+            pageAnimationRevision += 1
+            let revision = pageAnimationRevision
+            withAnimation(pageMotion, completionCriteria: .removed) {
+                pagePosition.progress = CGFloat(destination)
+            } completion: {
+                if revision == pageAnimationRevision { transitionPages = nil }
             }
         } else {
-            withAnimation(nil) {
-                outgoingPages.removeAll()
-                update()
-            }
+            resetPage(to: destination)
         }
     }
 
@@ -771,17 +784,24 @@ private extension LauncherView {
                            count: visible.count, geometry: geometry)
             }
         case .pageDrag(let points):
-            guard isPaged else { pagePosition.offset = 0; return }
+            guard isPaged, viewportWidth > 0 else { return }
             let logical = layoutDirection == .rightToLeft ? -points : points
+            let pageCount = geometry.pageCount(for: visible.count)
             let atEdge = (logical > 0 && activePage == 0)
-                || (logical < 0 && activePage + 1 == geometry.pageCount(for: visible.count))
-            let limit = viewportWidth
-            let offset = min(max(points, -limit), limit) * (atEdge ? 0.22 : 1)
-            guard pagePosition.offset != offset else { return }
+                || (logical < 0 && activePage + 1 == pageCount)
+            let fraction = min(max(logical / viewportWidth, -1), 1) * (atEdge ? 0.22 : 1)
+            let progress = CGFloat(activePage) - fraction
+            guard pagePosition.progress != progress else { return }
+            if let indices = transitionPages {
+                let neighbor = activePage + (fraction > 0 ? -1 : 1)
+                if fraction != 0, (0..<pageCount).contains(neighbor), !indices.contains(neighbor) {
+                    transitionPages?.insert(neighbor)
+                }
+            }
             var transaction = Transaction()
             transaction.disablesAnimations = true
             withTransaction(transaction) {
-                pagePosition.offset = offset
+                pagePosition.progress = progress
             }
         case .step(let x, let y, let extend):
             guard !visible.isEmpty else { return }

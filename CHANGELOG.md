@@ -1,5 +1,10 @@
 # Changelog
 
+## v3.0.1
+
+- Keep app tiles mounted as you swipe from one page to the next.
+- Move the grid continuously from the swipe into the settling animation and prepare the next page afterward.
+
 ## v2.2.8
 
 - Start dismissing the launcher as soon as you click an app tile, while macOS opens the app.

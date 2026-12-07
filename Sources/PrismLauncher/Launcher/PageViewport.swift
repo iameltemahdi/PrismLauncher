@@ -2,25 +2,23 @@ import SwiftUI
 
 @MainActor
 final class PagePosition: ObservableObject {
-    @Published var offset: CGFloat = 0
+    @Published var progress: CGFloat = 0
 }
 
 struct PageViewport<Content: View>: View {
     let position: PagePosition
     let page: Int
-    let count: Int
+    let pages: [Int]
     let width: CGFloat
     let height: CGFloat
     let rtl: Bool
-    let dragOriginPage: Int?
-    let outgoingPages: Set<Int>
-    @ViewBuilder let content: (Int, Bool) -> Content
+    @ViewBuilder let content: (Int) -> Content
 
     var body: some View {
         let stride = width * (rtl ? -1 : 1)
         ZStack(alignment: .top) {
-            ForEach(indices, id: \.self) { index in
-                content(index, index == page || index == dragOriginPage)
+            ForEach(pages, id: \.self) { index in
+                content(index)
                     .frame(width: width, height: height, alignment: .top)
                     .offset(x: CGFloat(index) * stride)
                     .allowsHitTesting(index == page)
@@ -29,25 +27,18 @@ struct PageViewport<Content: View>: View {
             }
         }
         .frame(width: width, height: height)
-        .modifier(PageTranslation(position: position, restingOffset: -CGFloat(page) * stride))
+        .modifier(PageTranslation(position: position, stride: stride))
         // The full-screen window clips the strip at the display edges.
     }
 
-    private var indices: [Int] {
-        let nearby = max(0, page - 1)...min(count - 1, page + 1)
-        var indices = outgoingPages
-        indices.formUnion(nearby)
-        if let dragOriginPage { indices.insert(dragOriginPage) }
-        return indices.filter { (0..<count).contains($0) }.sorted()
-    }
 }
 
 private struct PageTranslation: ViewModifier {
     @ObservedObject var position: PagePosition
-    let restingOffset: CGFloat
+    let stride: CGFloat
 
     func body(content: Content) -> some View {
-        content.offset(x: restingOffset + position.offset)
+        content.offset(x: -position.progress * stride)
     }
 }
 

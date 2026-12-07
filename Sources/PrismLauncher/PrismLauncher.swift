@@ -101,8 +101,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
     #endif
 
     var launcherWidth: CGFloat { launcher.frame.width }
-    var version: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "2.2.8" }
-    var build: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "9" }
+    var version: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "3.0.1" }
+    var build: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "10" }
     var repository: String {
         if !model.preferences.releaseRepository.isEmpty { return model.preferences.releaseRepository }
         return Bundle.main.object(forInfoDictionaryKey: "PrismReleaseRepository") as? String ?? ""
